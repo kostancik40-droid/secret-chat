@@ -19,10 +19,10 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "2.0"
-        buildConfigField("String", "FIREBASE_API_KEY", "\"\${secretProperty("FIREBASE_API_KEY")}\\\"")
-        buildConfigField("String", "FIREBASE_APP_ID", "\"\${secretProperty("FIREBASE_APP_ID")}\\\"")
-        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"\${secretProperty("FIREBASE_PROJECT_ID")}\\\"")
-        buildConfigField("String", "FIREBASE_SENDER_ID", "\"\${secretProperty("FIREBASE_SENDER_ID")}\\\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"${secretProperty("FIREBASE_API_KEY")}\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"${secretProperty("FIREBASE_APP_ID")}\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${secretProperty("FIREBASE_PROJECT_ID")}\"")
+        buildConfigField("String", "FIREBASE_SENDER_ID", "\"${secretProperty("FIREBASE_SENDER_ID")}\"")
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
