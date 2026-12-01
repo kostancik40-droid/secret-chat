@@ -12,6 +12,7 @@ import android.os.Looper
 import java.io.File
 import android.content.Context
 import android.net.Uri
+import android.provider.MediaStore
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -49,6 +50,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
@@ -538,7 +545,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                 uploadingMedia = false
                 if (url != null) {
                     val now = System.currentTimeMillis()
-                    val label = if (mediaType == "video") "Видео" else "Голосовое сообщение"
+                    val label = when (mediaType) { "video" -> "Видеокружок"; "photo" -> "Фотография"; else -> "Голосовое сообщение" }
                     val ref = db.collection("chats").document(chat.id)
                     ref.collection("messages").add(hashMapOf(
                         "senderId" to currentUid, "text" to label, "type" to mediaType,
@@ -553,11 +560,21 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             }
         }
     }
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) sendMedia(uri, "audio")
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) sendMedia(uri, "photo")
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) sendMedia(uri, "video")
+    }
+    val videoRecordLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data
+        if (result.resultCode == android.app.Activity.RESULT_OK && uri != null) {
+            sendMedia(uri, "video")
+        } else if (result.resultCode == android.app.Activity.RESULT_OK) {
+            error = "Камера не вернула видео. Попробуй выбрать ролик из галереи."
+        }
     }
     val recordPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -646,13 +663,14 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                                 Icon(if (playingAudioId == message.id) Icons.Default.Stop else Icons.Default.PlayArrow, null, tint = White)
                                 Text(if (playingAudioId == message.id) "Остановить голосовое" else "Голосовое сообщение · Слушать", color = White, fontSize = 14.sp)
                             }
-                            "video" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable {
-                                try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(message.mediaUrl)).setType("video/*")) }
-                                catch (_: Exception) { error = "Не найдено приложение для видео" }
-                            }) {
-                                Icon(Icons.Default.Videocam, null, tint = White)
-                                Text("Видеосообщение · Открыть", color = White, fontSize = 14.sp)
-                            }
+                            "photo" -> AsyncImage(
+                                model = message.mediaUrl,
+                                contentDescription = "Фотография",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.widthIn(max = 230.dp).heightIn(max = 280.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                            )
+                            "video" -> VideoCircleMessage(message.mediaUrl)
                             else -> Text(message.text, color = White, fontSize = 14.sp)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.End).padding(top = 4.dp)) {
@@ -669,8 +687,21 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
         }
         if (error.isNotBlank()) Text(error, color = if (error.contains("Отправляем") || error.contains("запись")) Violet else Color(0xFFFF8297), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
         Row(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { audioPicker.launch("audio/*") }, enabled = !uploadingMedia) { Icon(Icons.Default.AttachFile, "Выбрать аудио", tint = Violet) }
-            IconButton(onClick = { videoPicker.launch("video/*") }, enabled = !uploadingMedia) { Icon(Icons.Default.Videocam, "Выбрать видео", tint = Violet) }
+            IconButton(onClick = { photoPicker.launch("image/*") }, enabled = !uploadingMedia && !recording) {
+                Icon(Icons.Default.AttachFile, "Прикрепить фотографию", tint = Violet)
+            }
+            IconButton(onClick = {
+                if (!uploadingMedia && !recording) {
+                    val intent = Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
+                        putExtra(MediaStore.EXTRA_DURATION_LIMIT, 60)
+                        putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 1)
+                    }
+                    try { videoRecordLauncher.launch(intent) }
+                    catch (_: Exception) { error = "Не удалось открыть камеру" }
+                }
+            }, enabled = !uploadingMedia && !recording) {
+                Icon(Icons.Default.Videocam, "Записать видеокружок", tint = Violet)
+            }
             IconButton(onClick = {
                 if (recording) {
                     try {
@@ -840,8 +871,15 @@ private fun uploadChatMedia(
         try {
             val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: throw IllegalStateException("Не удалось прочитать файл")
-            val mime = context.contentResolver.getType(uri) ?: if (mediaType == "video") "video/mp4" else "audio/mp4"
+            val mime = context.contentResolver.getType(uri) ?: when (mediaType) {
+                "video" -> "video/mp4"
+                "photo" -> "image/jpeg"
+                else -> "audio/mp4"
+            }
             val ext = when {
+                mime.contains("image/png") -> "png"
+                mime.contains("image/webp") -> "webp"
+                mime.contains("image") -> "jpg"
                 mime.contains("webm") -> "webm"
                 mime.contains("3gpp") -> "3gp"
                 mime.contains("mpeg") -> "mp3"
@@ -996,3 +1034,30 @@ fun EmptyState(title: String, subtitle: String, icon: androidx.compose.ui.graphi
 
 fun formatTime(time: Long): String =
     if (time <= 0L) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(time))
+
+
+@Composable
+private fun VideoCircleMessage(url: String) {
+    val context = LocalContext.current
+    val player = remember(url) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(url))
+            prepare()
+        }
+    }
+    DisposableEffect(player) {
+        onDispose { player.release() }
+    }
+    AndroidView(
+        factory = { viewContext ->
+            PlayerView(viewContext).apply {
+                this.player = player
+                useController = true
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                setSurfaceType(PlayerView.SURFACE_TYPE_TEXTURE_VIEW)
+            }
+        },
+        modifier = Modifier.size(190.dp).clip(CircleShape),
+        update = { it.player = player }
+    )
+}
