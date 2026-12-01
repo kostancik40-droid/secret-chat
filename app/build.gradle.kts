@@ -23,6 +23,8 @@ android {
         buildConfigField("String", "FIREBASE_APP_ID", "\"${secretProperty("FIREBASE_APP_ID")}\"")
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${secretProperty("FIREBASE_PROJECT_ID")}\"")
         buildConfigField("String", "FIREBASE_SENDER_ID", "\"${secretProperty("FIREBASE_SENDER_ID")}\"")
+        buildConfigField("String", "SUPABASE_URL", "\"${secretProperty("SUPABASE_URL")}\"")
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"${secretProperty("SUPABASE_PUBLISHABLE_KEY")}\"")
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
