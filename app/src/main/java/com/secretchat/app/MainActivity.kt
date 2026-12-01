@@ -1,6 +1,14 @@
 package com.secretchat.app
 
 import android.os.Bundle
+import android.Manifest
+import android.media.MediaRecorder
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import java.io.File
 import android.content.Context
 import android.net.Uri
 import java.net.HttpURLConnection
@@ -33,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -104,7 +113,11 @@ data class ChatMessage(
     val id: String,
     val senderId: String,
     val text: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val type: String = "text",
+    val mediaUrl: String = "",
+    val readAt: Long = 0L,
+    val delivered: Boolean = false
 )
 
 @Composable
@@ -485,6 +498,11 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var draft by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    var recording by remember { mutableStateOf(false) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var recordingFile by remember { mutableStateOf<File?>(null) }
+    var uploadingMedia by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val db = remember { FirebaseFirestore.getInstance() }
 
     DisposableEffect(chat.id) {
@@ -492,14 +510,74 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             .orderBy("createdAt")
             .addSnapshotListener { snapshot, exception ->
                 if (exception == null) {
-                    messages = snapshot?.documents.orEmpty().map { doc ->
-                        ChatMessage(doc.id, doc.getString("senderId") ?: "", doc.getString("text") ?: "", doc.getLong("createdAt") ?: 0L)
+                    val docs = snapshot?.documents.orEmpty()
+                    messages = docs.map { doc ->
+                        ChatMessage(
+                            doc.id,
+                            doc.getString("senderId") ?: "",
+                            doc.getString("text") ?: "",
+                            doc.getLong("createdAt") ?: 0L,
+                            doc.getString("type") ?: "text",
+                            doc.getString("mediaUrl") ?: "",
+                            doc.getLong("readAt") ?: 0L,
+                            doc.getBoolean("delivered") ?: false
+                        )
                     }
+                    docs.filter { it.getString("senderId") != currentUid && (it.getLong("readAt") ?: 0L) == 0L }
+                        .forEach { doc ->
+                            doc.reference.update("readAt", System.currentTimeMillis())
+                        }
                 } else error = exception.localizedMessage ?: "Не удалось загрузить сообщения"
             }
         onDispose { registration.remove() }
     }
 
+    val sendMedia: (Uri, String) -> Unit = { uri, mediaType ->
+        if (!uploadingMedia) {
+            uploadingMedia = true
+            error = "Отправляем файл..."
+            uploadChatMedia(context, uri, currentUid, mediaType) { url, failure ->
+                uploadingMedia = false
+                if (url != null) {
+                    val now = System.currentTimeMillis()
+                    val label = if (mediaType == "video") "Видео" else "Голосовое сообщение"
+                    val ref = db.collection("chats").document(chat.id)
+                    ref.collection("messages").add(hashMapOf(
+                        "senderId" to currentUid, "text" to label, "type" to mediaType,
+                        "mediaUrl" to url, "createdAt" to now, "delivered" to false, "readAt" to 0L
+                    )).addOnSuccessListener { doc ->
+                        doc.update("delivered", true)
+                        ref.update("lastMessage", label, "updatedAt", now)
+                        error = ""
+                    }.addOnFailureListener { error = it.localizedMessage ?: "Не удалось отправить медиа" }
+                } else error = failure ?: "Ошибка загрузки файла"
+            }
+        }
+    }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) sendMedia(uri, "audio")
+    }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) sendMedia(uri, "video")
+    }
+    val recordPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            try {
+                val file = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+                val newRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
+                newRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+                newRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                newRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                newRecorder.setOutputFile(file.absolutePath)
+                newRecorder.prepare()
+                newRecorder.start()
+                recorder = newRecorder
+                recordingFile = file
+                recording = true
+                error = "Идёт запись голосового..."
+            } catch (e: Exception) { error = e.localizedMessage ?: "Не удалось начать запись" }
+        } else error = "Разреши доступ к микрофону для записи голосовых"
+    }
     Column(Modifier.fillMaxSize().background(Bg)) {
         Row(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = White) }
@@ -524,13 +602,58 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                         Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(17.dp))
                             .background(if (mine) Color(0xFF273B70) else Panel2).padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Text(message.text, color = White, fontSize = 14.sp)
-                        Text(formatTime(message.createdAt), color = Muted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End).padding(top = 4.dp))
+                        when (message.type) {
+                            "audio" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable {
+                                try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(message.mediaUrl)).setType("audio/*")) }
+                                catch (_: Exception) { error = "Не найдено приложение для воспроизведения аудио" }
+                            }) {
+                                Icon(Icons.Default.PlayArrow, null, tint = White)
+                                Text("Голосовое сообщение", color = White, fontSize = 14.sp)
+                            }
+                            "video" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable {
+                                try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(message.mediaUrl)).setType("video/*")) }
+                                catch (_: Exception) { error = "Не найдено приложение для видео" }
+                            }) {
+                                Icon(Icons.Default.Videocam, null, tint = White)
+                                Text("Видеосообщение · Открыть", color = White, fontSize = 14.sp)
+                            }
+                            else -> Text(message.text, color = White, fontSize = 14.sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.End).padding(top = 4.dp)) {
+                            Text(formatTime(message.createdAt), color = Muted, fontSize = 9.sp)
+                            if (mine) {
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (message.readAt > 0L) "✓✓" else if (message.delivered) "✓" else "…",
+                                    color = if (message.readAt > 0L) Color(0xFF59C7FF) else Muted, fontSize = 11.sp)
+                            }
+                        }
                     }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().background(Panel).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (error.isNotBlank()) Text(error, color = if (error.contains("Отправляем") || error.contains("запись")) Violet else Color(0xFFFF8297), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+        Row(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { audioPicker.launch("audio/*") }, enabled = !uploadingMedia) { Icon(Icons.Default.AttachFile, "Выбрать аудио", tint = Violet) }
+            IconButton(onClick = { videoPicker.launch("video/*") }, enabled = !uploadingMedia) { Icon(Icons.Default.Videocam, "Выбрать видео", tint = Violet) }
+            IconButton(onClick = {
+                if (recording) {
+                    try {
+                        recorder?.stop()
+                        recorder?.release()
+                        recorder = null
+                        recording = false
+                        val file = recordingFile
+                        if (file != null && file.exists()) sendMedia(Uri.fromFile(file), "audio")
+                    } catch (e: Exception) {
+                        recorder?.release(); recorder = null; recording = false
+                        error = "Запись слишком короткая или не удалась"
+                    }
+                } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    recordPermission.launch(Manifest.permission.RECORD_AUDIO)
+                } else recordPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }, enabled = !uploadingMedia) {
+                Icon(if (recording) Icons.Default.Stop else Icons.Default.Mic, if (recording) "Остановить запись" else "Записать голосовое", tint = if (recording) Color(0xFFFF637D) else Violet)
+            }
             OutlinedTextField(
                 value = draft, onValueChange = { draft = it },
                 modifier = Modifier.weight(1f),
@@ -550,9 +673,10 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                     if (text.isNotEmpty()) {
                         val now = System.currentTimeMillis()
                         val chatRef = db.collection("chats").document(chat.id)
-                        val messageData = hashMapOf("senderId" to currentUid, "text" to text, "createdAt" to now)
+                        val messageData = hashMapOf("senderId" to currentUid, "text" to text, "type" to "text", "createdAt" to now, "delivered" to false, "readAt" to 0L)
                         chatRef.collection("messages").add(messageData)
-                            .addOnSuccessListener {
+                            .addOnSuccessListener { doc ->
+                                doc.update("delivered", true)
                                 chatRef.update("lastMessage", text, "updatedAt", now)
                                 draft = ""
                             }
@@ -666,6 +790,52 @@ fun ProfilePage(userName: String, onLogout: () -> Unit) {
         OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Logout, null); Spacer(Modifier.width(8.dp)); Text("Выйти из аккаунта") }
         Spacer(Modifier.height(20.dp))
     }
+}
+
+private fun uploadChatMedia(
+    context: Context,
+    uri: Uri,
+    uid: String,
+    mediaType: String,
+    onComplete: (String?, String?) -> Unit
+) {
+    Thread {
+        var connection: HttpURLConnection? = null
+        try {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("Не удалось прочитать файл")
+            val mime = context.contentResolver.getType(uri) ?: if (mediaType == "video") "video/mp4" else "audio/mp4"
+            val ext = when {
+                mime.contains("webm") -> "webm"
+                mime.contains("3gpp") -> "3gp"
+                mime.contains("mpeg") -> "mp3"
+                mime.contains("wav") -> "wav"
+                mime.contains("quicktime") -> "mov"
+                mime.contains("video") -> "mp4"
+                else -> "m4a"
+            }
+            val path = "$uid/$mediaType_${System.currentTimeMillis()}.$ext"
+            val encoded = path.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+            val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') + "/storage/v1/object/chat-media/$encoded"
+            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; connectTimeout = 20000; readTimeout = 60000; doOutput = true
+                setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+                setRequestProperty("Authorization", "Bearer ${BuildConfig.SUPABASE_PUBLISHABLE_KEY}")
+                setRequestProperty("Content-Type", mime)
+                setRequestProperty("x-upsert", "true")
+            }
+            connection.outputStream.use { it.write(bytes) }
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val body = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                throw IllegalStateException("Supabase $code: ${body.take(180)}")
+            }
+            val publicUrl = BuildConfig.SUPABASE_URL.trimEnd('/') + "/storage/v1/object/public/chat-media/$encoded"
+            Handler(Looper.getMainLooper()).post { onComplete(publicUrl, null) }
+        } catch (e: Exception) {
+            Handler(Looper.getMainLooper()).post { onComplete(null, e.localizedMessage ?: "Ошибка загрузки") }
+        } finally { connection?.disconnect() }
+    }.start()
 }
 
 private fun uploadAvatarToSupabase(
