@@ -814,7 +814,7 @@ private fun uploadChatMedia(
                 mime.contains("video") -> "mp4"
                 else -> "m4a"
             }
-            val path = "$uid/$mediaType_${System.currentTimeMillis()}.$ext"
+            val path = "$uid/${mediaType}_${System.currentTimeMillis()}.$ext"
             val encoded = path.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
             val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') + "/storage/v1/object/chat-media/$encoded"
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
