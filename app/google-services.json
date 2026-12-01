@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "750348948717",
+    "project_id": "secret-chat-9c8fb",
+    "storage_bucket": "secret-chat-9c8fb.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:750348948717:android:30a949a93d955177d6e8e4",
+        "android_client_info": {
+          "package_name": "com.secretchat.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC7MyTEit5QdrZXxQ6W5HBh53l0qt6LcJY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
