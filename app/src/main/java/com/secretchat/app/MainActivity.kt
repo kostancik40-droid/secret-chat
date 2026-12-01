@@ -682,7 +682,7 @@ private fun uploadAvatarToSupabase(
             val encodedPath = objectPath.split("/").joinToString("/") {
                 URLEncoder.encode(it, "UTF-8").replace("+", "%20")
             }
-            val endpoint = BuildConfig.SUPABASE_URL.trimEnd("/") +
+            val endpoint = BuildConfig.SUPABASE_URL.trimEnd('/') +
                 "/storage/v1/object/chat-media/$encodedPath"
             connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -700,7 +700,7 @@ private fun uploadAvatarToSupabase(
                 val response = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 throw IllegalStateException("Supabase ответил $responseCode: ${response.take(220)}")
             }
-            val publicUrl = BuildConfig.SUPABASE_URL.trimEnd("/") +
+            val publicUrl = BuildConfig.SUPABASE_URL.trimEnd('/') +
                 "/storage/v1/object/public/chat-media/$encodedPath"
             onComplete(publicUrl, null)
         } catch (e: Exception) {
