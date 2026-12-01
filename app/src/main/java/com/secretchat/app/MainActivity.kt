@@ -3,6 +3,7 @@ package com.secretchat.app
 import android.os.Bundle
 import android.Manifest
 import android.media.MediaRecorder
+import android.media.MediaPlayer
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -502,6 +503,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var recordingFile by remember { mutableStateOf<File?>(null) }
     var uploadingMedia by remember { mutableStateOf(false) }
+    var audioPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var playingAudioId by remember { mutableStateOf("") }
     val context = LocalContext.current
     val db = remember { FirebaseFirestore.getInstance() }
 
@@ -529,7 +532,12 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                         }
                 } else error = exception.localizedMessage ?: "Не удалось загрузить сообщения"
             }
-        onDispose { registration.remove() }
+        onDispose {
+            registration.remove()
+            audioPlayer?.release()
+            audioPlayer = null
+            playingAudioId = ""
+        }
     }
 
     val sendMedia: (Uri, String) -> Unit = { uri, mediaType ->
@@ -604,11 +612,48 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                     ) {
                         when (message.type) {
                             "audio" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable {
-                                try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(message.mediaUrl)).setType("audio/*")) }
-                                catch (_: Exception) { error = "Не найдено приложение для воспроизведения аудио" }
+                                if (playingAudioId == message.id) {
+                                    audioPlayer?.release()
+                                    audioPlayer = null
+                                    playingAudioId = ""
+                                } else {
+                                    audioPlayer?.release()
+                                    playingAudioId = message.id
+                                    try {
+                                        val player = MediaPlayer()
+                                        audioPlayer = player
+                                        player.setDataSource(message.mediaUrl)
+                                        player.setOnPreparedListener {
+                                            it.start()
+                                            error = ""
+                                        }
+                                        player.setOnCompletionListener {
+                                            it.release()
+                                            if (audioPlayer === it) {
+                                                audioPlayer = null
+                                                playingAudioId = ""
+                                            }
+                                        }
+                                        player.setOnErrorListener { mp, _, _ ->
+                                            mp.release()
+                                            if (audioPlayer === mp) {
+                                                audioPlayer = null
+                                                playingAudioId = ""
+                                            }
+                                            error = "Не удалось воспроизвести голосовое сообщение"
+                                            true
+                                        }
+                                        player.prepareAsync()
+                                    } catch (e: Exception) {
+                                        audioPlayer?.release()
+                                        audioPlayer = null
+                                        playingAudioId = ""
+                                        error = e.localizedMessage ?: "Не удалось запустить голосовое сообщение"
+                                    }
+                                }
                             }) {
-                                Icon(Icons.Default.PlayArrow, null, tint = White)
-                                Text("Голосовое сообщение", color = White, fontSize = 14.sp)
+                                Icon(if (playingAudioId == message.id) Icons.Default.Stop else Icons.Default.PlayArrow, null, tint = White)
+                                Text(if (playingAudioId == message.id) "Остановить голосовое" else "Голосовое сообщение · Слушать", color = White, fontSize = 14.sp)
                             }
                             "video" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable {
                                 try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(message.mediaUrl)).setType("video/*")) }
