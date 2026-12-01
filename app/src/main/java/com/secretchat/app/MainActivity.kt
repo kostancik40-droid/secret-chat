@@ -267,101 +267,56 @@ fun MainShell(
     onOpenChat: (ChatItem) -> Unit,
     onLogout: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Bg)
-    ) {
-
-        // Верхняя панель
+    Column(Modifier.fillMaxSize().background(
+        Brush.verticalGradient(listOf(Color(0xFF10152B), Bg, Color(0xFF090B17)))
+    )) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Bg)
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LogoMark(42)
-
-            Spacer(Modifier.width(12.dp))
-
+            LogoMark(46)
+            Spacer(Modifier.width(13.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    "SECRET CHAT",
-                    color = White,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 19.sp
-                )
-
-                Text(
-                    "PRIVATE MESSAGING",
-                    color = Violet,
-                    fontSize = 9.sp,
-                    letterSpacing = 2.sp
-                )
+                Text("SECRET CHAT", color = White, fontWeight = FontWeight.Black, fontSize = 20.sp, letterSpacing = 1.4.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF54E3A4)))
+                    Spacer(Modifier.width(6.dp))
+                    Text("ЗАЩИЩЁННОЕ ОБЩЕНИЕ", color = Muted, fontSize = 9.sp, letterSpacing = 1.3.sp)
+                }
             }
-
-            IconButton(onClick = onLogout) {
-                Icon(
-                    Icons.Default.Logout,
-                    contentDescription = "Выйти",
-                    tint = Muted
-                )
+            IconButton(onClick = onLogout, modifier = Modifier.clip(CircleShape).background(Panel2)) {
+                Icon(Icons.Default.Logout, contentDescription = "Выйти", tint = Muted)
             }
         }
-
-        // Основное содержимое экрана
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             when (page) {
                 "chats" -> ChatsPage(onOpenChat)
-
                 "search" -> SearchPage(onOpenChat)
-
                 "profile" -> ProfilePage(userName, onLogout)
             }
         }
-
-        // Нижняя навигация
         NavigationBar(
-            modifier = Modifier.fillMaxWidth(),
-            containerColor = Panel
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).clip(RoundedCornerShape(24.dp)),
+            containerColor = Color(0xFF171D32),
+            tonalElevation = 0.dp
         ) {
-
             NavigationBarItem(
-                selected = page == "chats",
-                onClick = { onPage("chats") },
-                icon = {
-                    Icon(Icons.Default.Forum, null)
-                },
-                label = {
-                    Text("Чаты")
-                }
+                selected = page == "chats", onClick = { onPage("chats") },
+                icon = { Icon(Icons.Default.Forum, null) }, label = { Text("Чаты") },
+                colors = NavigationBarItemDefaults.colors(selectedIconColor = White, selectedTextColor = White,
+                    indicatorColor = Color(0xFF5742A0), unselectedIconColor = Muted, unselectedTextColor = Muted)
             )
-
             NavigationBarItem(
-                selected = page == "search",
-                onClick = { onPage("search") },
-                icon = {
-                    Icon(Icons.Default.Search, null)
-                },
-                label = {
-                    Text("Поиск")
-                }
+                selected = page == "search", onClick = { onPage("search") },
+                icon = { Icon(Icons.Default.Search, null) }, label = { Text("Поиск") },
+                colors = NavigationBarItemDefaults.colors(selectedIconColor = White, selectedTextColor = White,
+                    indicatorColor = Color(0xFF5742A0), unselectedIconColor = Muted, unselectedTextColor = Muted)
             )
-
             NavigationBarItem(
-                selected = page == "profile",
-                onClick = { onPage("profile") },
-                icon = {
-                    Icon(Icons.Default.Person, null)
-                },
-                label = {
-                    Text("Профиль")
-                }
+                selected = page == "profile", onClick = { onPage("profile") },
+                icon = { Icon(Icons.Default.Person, null) }, label = { Text("Профиль") },
+                colors = NavigationBarItemDefaults.colors(selectedIconColor = White, selectedTextColor = White,
+                    indicatorColor = Color(0xFF5742A0), unselectedIconColor = Muted, unselectedTextColor = Muted)
             )
         }
     }
@@ -401,26 +356,50 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Text("Твои диалоги", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Text("Все важные разговоры — в одном месте", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(
+            Brush.linearGradient(listOf(Color(0xFF394E9B), Color(0xFF713DA5), Color(0xFF272E5C)))
+        ).padding(20.dp)) {
+            Column {
+                Text("ТВОЁ ПРОСТРАНСТВО", color = Color(0xFFD8D5FF), fontSize = 9.sp, letterSpacing = 2.sp)
+                Spacer(Modifier.height(8.dp))
+                Text("Твои диалоги", color = White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Общайся. Делись моментами. Будь на связи.", color = Color(0xFFE0DFFF), fontSize = 12.sp)
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Lock, null, tint = White, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("ТВОИ ЛИЧНЫЕ РАЗГОВОРЫ", color = White, fontSize = 9.sp, letterSpacing = 1.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Сообщения", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("${chats.size} диалогов", color = Violet, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(10.dp))
         when {
             loading -> CircularProgressIndicator(color = Violet, modifier = Modifier.align(Alignment.CenterHorizontally))
-            error.isNotBlank() -> Text(error, color = Color.Red)
+            error.isNotBlank() -> Text(error, color = Color(0xFFFF718D))
             chats.isEmpty() -> EmptyState("Пока здесь тихо", "Найди пользователя и начни первый разговор", Icons.Default.Forum)
-            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(11.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
                 items(chats, key = { it.id }) { chat ->
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel)
-                            .clickable { onOpenChat(chat) }.padding(14.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFF1C2542), Color(0xFF151A2D))))
+                            .clickable { onOpenChat(chat) }.padding(15.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ProfileAvatar(chat.name, chat.avatarUrl, 48)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(chat.name, color = White, fontWeight = FontWeight.SemiBold)
-                            Text(chat.lastMessage, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                        Box(Modifier.size(58.dp).clip(CircleShape).background(Neon).padding(2.dp)) {
+                            ProfileAvatar(chat.name, chat.avatarUrl, 54)
                         }
-                        Icon(Icons.Default.ChevronRight, null, tint = Muted)
+                        Spacer(Modifier.width(13.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(chat.name, color = White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text(chat.lastMessage, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                        }
+                        Icon(Icons.Default.ChevronRight, null, tint = Violet)
                     }
                 }
             }
@@ -437,8 +416,17 @@ fun SearchPage(onOpenChat: (ChatItem) -> Unit) {
     val uid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
 
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Text("Найти людей", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Text("Ищи по имени пользователя", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(
+            Brush.linearGradient(listOf(Color(0xFF294C91), Color(0xFF593D91), Color(0xFF292C59)))
+        ).padding(20.dp)) {
+            Column {
+                Text("ТВОЙ КРУГ ОБЩЕНИЯ", color = Color(0xFFD8D5FF), fontSize = 9.sp, letterSpacing = 2.sp)
+                Spacer(Modifier.height(7.dp))
+                Text("Найти людей", color = White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Открой новый диалог — просто найди человека по username.", color = Color(0xFFE0DFFF), fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(18.dp))
         NeonField(query, { query = it }, "@username", Icons.Default.Search)
         Spacer(Modifier.height(10.dp))
         GradientButton(if (loading) "Ищем..." else "НАЙТИ") {
@@ -586,8 +574,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             } catch (e: Exception) { error = e.localizedMessage ?: "Не удалось начать запись" }
         } else error = "Разреши доступ к микрофону для записи голосовых"
     }
-    Column(Modifier.fillMaxSize().background(Bg)) {
-        Row(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF151B35), Bg, Color(0xFF090B16))))) {
+        Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(Color(0xFF263B78), Color(0xFF472B70)))).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = White) }
             ProfileAvatar(chat.name, chat.avatarUrl, 38)
             Spacer(Modifier.width(10.dp))
