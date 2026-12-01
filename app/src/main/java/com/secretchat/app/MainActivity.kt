@@ -23,6 +23,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -40,6 +47,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -147,7 +156,8 @@ fun SecretChatApp(firebaseReady: Boolean) {
             onSurface = White
         )
     ) {
-        Box(Modifier.fillMaxSize().background(Bg)) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF070914))) {
+            AnimatedAmbientBackground(Modifier.matchParentSize())
             if (!firebaseReady) {
                 SetupRequiredScreen()
             } else if (user == null) {
@@ -182,8 +192,55 @@ fun SecretChatApp(firebaseReady: Boolean) {
 
 
 @Composable
+fun AnimatedAmbientBackground(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "ambient-background")
+    val drift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 11000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ambient-drift"
+    )
+    val breathe by transition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ambient-breathe"
+    )
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val firstCenter = Offset(w * (0.12f + drift * 0.18f), h * 0.18f)
+        val secondCenter = Offset(w * (0.88f - drift * 0.16f), h * (0.68f + drift * 0.08f))
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0x553F72FF).copy(alpha = breathe), Color.Transparent),
+                center = firstCenter,
+                radius = size.minDimension * 0.58f
+            ),
+            radius = size.minDimension * 0.58f,
+            center = firstCenter
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0x449D4DFF).copy(alpha = breathe), Color.Transparent),
+                center = secondCenter,
+                radius = size.minDimension * 0.62f
+            ),
+            radius = size.minDimension * 0.62f,
+            center = secondCenter
+        )
+    }
+}
+
+@Composable
 fun SetupRequiredScreen() {
-    Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(Color.Transparent), contentAlignment = Alignment.Center) {
         Column(
             Modifier.fillMaxWidth().padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -213,7 +270,7 @@ fun AuthScreen(onSignedIn: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
 
-    Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(Color.Transparent), contentAlignment = Alignment.Center) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp).imePadding(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -276,9 +333,7 @@ fun MainShell(
     onOpenChat: (ChatItem) -> Unit,
     onLogout: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().background(
-        Brush.verticalGradient(listOf(Color(0xFF10152B), Bg, Color(0xFF090B17)))
-    )) {
+    Column(Modifier.fillMaxSize().background(Color.Transparent)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1006,8 +1061,16 @@ fun GradientButton(text: String, onClick: () -> Unit) {
 
 @Composable
 fun LogoMark(size: Int) {
+    val transition = rememberInfiniteTransition(label = "logo-pulse")
+    val pulse by transition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.04f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Reverse),
+        label = "logo-scale"
+    )
     Box(
-        Modifier.size(size.dp).clip(RoundedCornerShape((size / 3).dp)).background(Neon),
+        Modifier.size(size.dp).graphicsLayer { scaleX = pulse; scaleY = pulse }
+            .clip(RoundedCornerShape((size / 3).dp)).background(Neon),
         contentAlignment = Alignment.Center
     ) {
         Icon(Icons.Default.Forum, null, tint = White, modifier = Modifier.size((size * .52f).dp))
