@@ -1,14 +1,23 @@
 package com.secretchat.app
 
 import android.os.Bundle
+import android.content.Context
+import android.net.Uri
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -35,6 +45,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import coil.compose.AsyncImage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -550,18 +561,95 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
 @Composable
 fun ProfilePage(userName: String, onLogout: () -> Unit) {
     val user = FirebaseAuth.getInstance().currentUser
-    Column(Modifier.fillMaxSize().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.height(30.dp))
-        Avatar(userName, 88)
-        Spacer(Modifier.height(16.dp))
-        Text(userName, color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text(user?.email ?: "", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(28.dp))
+    val context = LocalContext.current
+    val uid = user?.uid ?: return
+    var displayName by remember { mutableStateOf(userName) }
+    var avatarUrl by remember { mutableStateOf("") }
+    var uploading by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+
+    LaunchedEffect(uid) {
+        FirebaseFirestore.getInstance().collection("users").document(uid).get()
+            .addOnSuccessListener { doc ->
+                displayName = doc.getString("name") ?: displayName
+                avatarUrl = doc.getString("avatarUrl") ?: ""
+            }
+            .addOnFailureListener { status = it.localizedMessage ?: "Не удалось загрузить профиль" }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { selectedUri ->
+        if (selectedUri != null && !uploading) {
+            uploading = true
+            status = "Загружаем фотографию..."
+            uploadAvatarToSupabase(context, selectedUri, uid) { url, error ->
+                uploading = false
+                if (url != null) {
+                    FirebaseFirestore.getInstance().collection("users").document(uid)
+                        .update("avatarUrl", url)
+                        .addOnSuccessListener {
+                            avatarUrl = url
+                            status = "Аватарка обновлена!"
+                        }
+                        .addOnFailureListener {
+                            status = it.localizedMessage ?: "Фото загружено, но профиль не обновился"
+                        }
+                } else {
+                    status = error ?: "Не удалось загрузить фотографию"
+                }
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(Modifier.height(24.dp))
+        Box(contentAlignment = Alignment.BottomEnd) {
+            if (avatarUrl.isNotBlank()) {
+                AsyncImage(
+                    model = avatarUrl,
+                    contentDescription = "Аватар профиля",
+                    modifier = Modifier.size(104.dp).clip(CircleShape)
+                )
+            } else {
+                Avatar(displayName, 104)
+            }
+            Surface(
+                color = Violet,
+                shape = CircleShape,
+                modifier = Modifier.size(34.dp).clickable(enabled = !uploading) {
+                    imagePicker.launch("image/*")
+                }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = "Изменить фото", tint = White)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(displayName, color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text(user.email ?: "", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = { imagePicker.launch("image/*") },
+            enabled = !uploading
+        ) {
+            Icon(Icons.Default.PhotoCamera, null)
+            Spacer(Modifier.width(8.dp))
+            Text(if (uploading) "Загружаем..." else "Изменить фотографию")
+        }
+        if (status.isNotBlank()) {
+            Text(status, color = if (status.contains("не удалось", true) || status.contains("ошибка", true)) Color(0xFFFF6B86) else Violet, fontSize = 12.sp)
+        }
+        Spacer(Modifier.height(24.dp))
         Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text("ТВОЙ АККАУНТ", color = Violet, fontSize = 10.sp, letterSpacing = 2.sp)
                 Spacer(Modifier.height(8.dp))
-                Text("ID: ${user?.uid?.take(12) ?: "—"}", color = Muted, fontSize = 12.sp)
+                Text("ID: ${uid.take(12)}", color = Muted, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.height(18.dp))
@@ -571,6 +659,56 @@ fun ProfilePage(userName: String, onLogout: () -> Unit) {
             Text("Выйти из аккаунта")
         }
     }
+}
+
+private fun uploadAvatarToSupabase(
+    context: Context,
+    imageUri: Uri,
+    uid: String,
+    onComplete: (String?, String?) -> Unit
+) {
+    Thread {
+        var connection: HttpURLConnection? = null
+        try {
+            val bytes = context.contentResolver.openInputStream(imageUri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("Не удалось прочитать выбранное фото")
+            val mimeType = context.contentResolver.getType(imageUri) ?: "image/jpeg"
+            val extension = when (mimeType.lowercase()) {
+                "image/png" -> "png"
+                "image/webp" -> "webp"
+                else -> "jpg"
+            }
+            val objectPath = "$uid/avatar_${System.currentTimeMillis()}.$extension"
+            val encodedPath = objectPath.split("/").joinToString("/") {
+                URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+            }
+            val endpoint = BuildConfig.SUPABASE_URL.trimEnd("/") +
+                "/storage/v1/object/chat-media/$encodedPath"
+            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20000
+                readTimeout = 30000
+                doOutput = true
+                setRequestProperty("apikey", BuildConfig.SUPABASE_PUBLISHABLE_KEY)
+                setRequestProperty("Authorization", "Bearer ${BuildConfig.SUPABASE_PUBLISHABLE_KEY}")
+                setRequestProperty("Content-Type", mimeType)
+                setRequestProperty("x-upsert", "true")
+            }
+            connection.outputStream.use { it.write(bytes) }
+            val responseCode = connection.responseCode
+            if (responseCode !in 200..299) {
+                val response = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                throw IllegalStateException("Supabase ответил $responseCode: ${response.take(220)}")
+            }
+            val publicUrl = BuildConfig.SUPABASE_URL.trimEnd("/") +
+                "/storage/v1/object/public/chat-media/$encodedPath"
+            onComplete(publicUrl, null)
+        } catch (e: Exception) {
+            onComplete(null, e.localizedMessage ?: "Ошибка загрузки фото")
+        } finally {
+            connection?.disconnect()
+        }
+    }.start()
 }
 
 @Composable
