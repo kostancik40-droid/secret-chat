@@ -53,9 +53,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
@@ -563,9 +562,6 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) sendMedia(uri, "photo")
     }
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) sendMedia(uri, "video")
-    }
     val videoRecordLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -1039,25 +1035,42 @@ fun formatTime(time: Long): String =
 @Composable
 private fun VideoCircleMessage(url: String) {
     val context = LocalContext.current
+    var isPlaying by remember(url) { mutableStateOf(false) }
     val player = remember(url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(url))
             prepare()
+            addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isPlaying = playing
+                }
+            })
         }
     }
     DisposableEffect(player) {
         onDispose { player.release() }
     }
-    AndroidView(
-        factory = { viewContext ->
-            PlayerView(viewContext).apply {
-                this.player = player
-                useController = true
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                setSurfaceType(PlayerView.SURFACE_TYPE_TEXTURE_VIEW)
-            }
-        },
-        modifier = Modifier.size(190.dp).clip(CircleShape),
-        update = { it.player = player }
-    )
+    Box(
+        Modifier.size(190.dp).clip(CircleShape).background(Color(0xFF202943)),
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            factory = { viewContext -> android.view.TextureView(viewContext) },
+            modifier = Modifier.fillMaxSize(),
+            update = { texture -> player.setVideoTextureView(texture) }
+        )
+        IconButton(
+            onClick = {
+                if (player.isPlaying) player.pause() else player.play()
+            },
+            modifier = Modifier.size(54.dp).clip(CircleShape).background(Color(0x99080A12))
+        ) {
+            Icon(
+                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                contentDescription = if (isPlaying) "Пауза видео" else "Воспроизвести видеокружок",
+                tint = White,
+                modifier = Modifier.size(32.dp)
+            )
+        }
+    }
 }
