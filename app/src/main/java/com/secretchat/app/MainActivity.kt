@@ -54,6 +54,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.C
+import androidx.media3.common.AudioAttributes as Media3AudioAttributes
 import androidx.media3.exoplayer.ExoPlayer
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -497,7 +499,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var recordingFile by remember { mutableStateOf<File?>(null) }
     var uploadingMedia by remember { mutableStateOf(false) }
-    var audioPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var audioPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var playingAudioId by remember { mutableStateOf("") }
     val context = LocalContext.current
     val db = remember { FirebaseFirestore.getInstance() }
@@ -617,37 +619,43 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                         when (message.type) {
                             "audio" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable {
                                 if (playingAudioId == message.id) {
-                                    audioPlayer?.release()
-                                    audioPlayer = null
+                                    audioPlayer?.pause()
+                                    audioPlayer?.seekTo(0)
                                     playingAudioId = ""
                                 } else {
                                     audioPlayer?.release()
                                     playingAudioId = message.id
                                     try {
-                                        val player = MediaPlayer()
+                                        val player = ExoPlayer.Builder(context).build()
                                         audioPlayer = player
-                                        player.setDataSource(message.mediaUrl)
-                                        player.setOnPreparedListener {
-                                            it.start()
-                                            error = ""
-                                        }
-                                        player.setOnCompletionListener {
-                                            it.release()
-                                            if (audioPlayer === it) {
-                                                audioPlayer = null
-                                                playingAudioId = ""
-                                            }
-                                        }
-                                        player.setOnErrorListener { mp, _, _ ->
-                                            mp.release()
-                                            if (audioPlayer === mp) {
-                                                audioPlayer = null
-                                                playingAudioId = ""
-                                            }
-                                            error = "Не удалось воспроизвести голосовое сообщение"
+                                        player.setAudioAttributes(
+                                            Media3AudioAttributes.Builder()
+                                                .setUsage(C.USAGE_MEDIA)
+                                                .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                                                .build(),
                                             true
-                                        }
-                                        player.prepareAsync()
+                                        )
+                                        player.setMediaItem(MediaItem.fromUri(message.mediaUrl))
+                                        player.addListener(object : Player.Listener {
+                                            override fun onPlaybackStateChanged(state: Int) {
+                                                if (state == Player.STATE_ENDED && audioPlayer === player) {
+                                                    player.release()
+                                                    audioPlayer = null
+                                                    playingAudioId = ""
+                                                }
+                                            }
+                                            override fun onPlayerError(errorValue: androidx.media3.common.PlaybackException) {
+                                                if (audioPlayer === player) {
+                                                    player.release()
+                                                    audioPlayer = null
+                                                    playingAudioId = ""
+                                                }
+                                                error = "Не удалось воспроизвести голосовое: ${errorValue.errorCodeName}"
+                                            }
+                                        })
+                                        player.prepare()
+                                        player.play()
+                                        error = ""
                                     } catch (e: Exception) {
                                         audioPlayer?.release()
                                         audioPlayer = null
@@ -662,9 +670,10 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                             "photo" -> AsyncImage(
                                 model = message.mediaUrl,
                                 contentDescription = "Фотография",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.widthIn(max = 230.dp).heightIn(max = 280.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.width(230.dp).heightIn(min = 150.dp, max = 300.dp)
+                                    .clip(RoundedCornerShape(14.dp)),
+                                onError = { error = "Не удалось загрузить фото. Проверь доступ к хранилищу." }
                             )
                             "video" -> VideoCircleMessage(message.mediaUrl)
                             else -> Text(message.text, color = White, fontSize = 14.sp)
@@ -1044,6 +1053,9 @@ private fun VideoCircleMessage(url: String) {
                 override fun onIsPlayingChanged(playing: Boolean) {
                     isPlaying = playing
                 }
+                override fun onPlayerError(errorValue: androidx.media3.common.PlaybackException) {
+                    isPlaying = false
+                }
             })
         }
     }
@@ -1055,9 +1067,15 @@ private fun VideoCircleMessage(url: String) {
         contentAlignment = Alignment.Center
     ) {
         AndroidView(
-            factory = { viewContext -> android.view.TextureView(viewContext) },
+            factory = { viewContext ->
+                PlayerView(viewContext).apply {
+                    this.player = player
+                    useController = false
+                    setSurfaceType(PlayerView.SURFACE_TYPE_TEXTURE_VIEW)
+                }
+            },
             modifier = Modifier.fillMaxSize(),
-            update = { texture -> player.setVideoTextureView(texture) }
+            update = { it.player = player }
         )
         IconButton(
             onClick = {
