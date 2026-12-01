@@ -96,6 +96,7 @@ data class ChatItem(
     val name: String,
     val username: String,
     val lastMessage: String,
+    val avatarUrl: String,
     val updatedAt: Long
 )
 
@@ -370,10 +371,12 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
                         val members = doc.get("members") as? List<*> ?: return@mapNotNull null
                         val other = members.filterIsInstance<String>().firstOrNull { it != uid } ?: return@mapNotNull null
                         val names = doc.get("memberNames") as? Map<*, *>
+                        val avatars = doc.get("memberAvatars") as? Map<*, *>
                         ChatItem(
                             doc.id, other,
                             names?.get(other) as? String ?: "Пользователь",
                             "", doc.getString("lastMessage") ?: "Начните общение",
+                            avatars?.get(other) as? String ?: "",
                             doc.getLong("updatedAt") ?: 0L
                         )
                     }.sortedByDescending { it.updatedAt }
@@ -397,7 +400,7 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
                             .clickable { onOpenChat(chat) }.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Avatar(chat.name)
+                        ProfileAvatar(chat.name, chat.avatarUrl, 48)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(chat.name, color = White, fontWeight = FontWeight.SemiBold)
@@ -445,12 +448,15 @@ fun SearchPage(onOpenChat: (ChatItem) -> Unit) {
                 val otherUid = item["uid"] as? String ?: ""
                 val name = item["name"] as? String ?: "Пользователь"
                 val username = item["username"] as? String ?: ""
+                val avatarUrl = item["avatarUrl"] as? String ?: ""
+                val description = item["description"] as? String ?: ""
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(name)
+                    ProfileAvatar(name, avatarUrl, 48)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(name, color = White, fontWeight = FontWeight.SemiBold)
                         Text("@$username", color = Muted, fontSize = 12.sp)
+                        if (description.isNotBlank()) Text(description, color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     TextButton(onClick = {
                         val currentName = FirebaseAuth.getInstance().currentUser?.displayName ?: "Пользователь"
@@ -459,12 +465,13 @@ fun SearchPage(onOpenChat: (ChatItem) -> Unit) {
                         val data = hashMapOf(
                             "members" to ids,
                             "memberNames" to mapOf(uid to currentName, otherUid to name),
+                            "memberAvatars" to mapOf(uid to "", otherUid to avatarUrl),
                             "lastMessage" to "Диалог создан",
                             "updatedAt" to System.currentTimeMillis()
                         )
                         FirebaseFirestore.getInstance().collection("chats").document(chatId).set(data, com.google.firebase.firestore.SetOptions.merge())
                             .addOnSuccessListener {
-                                onOpenChat(ChatItem(chatId, otherUid, name, username, "Диалог создан", System.currentTimeMillis()))
+                                onOpenChat(ChatItem(chatId, otherUid, name, username, "Диалог создан", avatarUrl, System.currentTimeMillis()))
                             }
                     }) { Text("Написать", color = Blue) }
                 }
@@ -496,7 +503,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     Column(Modifier.fillMaxSize().background(Bg)) {
         Row(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = White) }
-            Avatar(chat.name, 38)
+            ProfileAvatar(chat.name, chat.avatarUrl, 38)
             Spacer(Modifier.width(10.dp))
             Column {
                 Text(chat.name, color = White, fontWeight = FontWeight.SemiBold)
@@ -563,101 +570,101 @@ fun ProfilePage(userName: String, onLogout: () -> Unit) {
     val user = FirebaseAuth.getInstance().currentUser
     val context = LocalContext.current
     val uid = user?.uid ?: return
+    val db = remember { FirebaseFirestore.getInstance() }
     var displayName by remember { mutableStateOf(userName) }
+    var username by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
     var avatarUrl by remember { mutableStateOf("") }
     var uploading by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
 
     LaunchedEffect(uid) {
-        FirebaseFirestore.getInstance().collection("users").document(uid).get()
+        db.collection("users").document(uid).get()
             .addOnSuccessListener { doc ->
                 displayName = doc.getString("name") ?: displayName
+                username = doc.getString("username") ?: ""
+                description = doc.getString("description") ?: ""
                 avatarUrl = doc.getString("avatarUrl") ?: ""
             }
             .addOnFailureListener { status = it.localizedMessage ?: "Не удалось загрузить профиль" }
     }
 
-    val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { selectedUri ->
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { selectedUri ->
         if (selectedUri != null && !uploading) {
             uploading = true
             status = "Загружаем фотографию..."
             uploadAvatarToSupabase(context, selectedUri, uid) { url, error ->
                 uploading = false
                 if (url != null) {
-                    FirebaseFirestore.getInstance().collection("users").document(uid)
-                        .update("avatarUrl", url)
-                        .addOnSuccessListener {
-                            avatarUrl = url
-                            status = "Аватарка обновлена!"
-                        }
-                        .addOnFailureListener {
-                            status = it.localizedMessage ?: "Фото загружено, но профиль не обновился"
-                        }
-                } else {
-                    status = error ?: "Не удалось загрузить фотографию"
-                }
+                    db.collection("users").document(uid).update("avatarUrl", url)
+                        .addOnSuccessListener { avatarUrl = url; status = "Аватарка обновлена!" }
+                        .addOnFailureListener { status = it.localizedMessage ?: "Фото загружено, но профиль не обновился" }
+                } else status = error ?: "Не удалось загрузить фотографию"
             }
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(Modifier.height(24.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.height(20.dp))
         Box(contentAlignment = Alignment.BottomEnd) {
-            if (avatarUrl.isNotBlank()) {
-                AsyncImage(
-                    model = avatarUrl,
-                    contentDescription = "Аватар профиля",
-                    modifier = Modifier.size(104.dp).clip(CircleShape)
-                )
-            } else {
-                Avatar(displayName, 104)
-            }
-            Surface(
-                color = Violet,
-                shape = CircleShape,
-                modifier = Modifier.size(34.dp).clickable(enabled = !uploading) {
-                    imagePicker.launch("image/*")
-                }
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.CameraAlt, contentDescription = "Изменить фото", tint = White)
-                }
+            ProfileAvatar(displayName, avatarUrl, 104)
+            Surface(color = Violet, shape = CircleShape, modifier = Modifier.size(36.dp).clickable(enabled = !uploading) { imagePicker.launch("image/*") }) {
+                Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.CameraAlt, contentDescription = "Изменить фото", tint = White) }
             }
         }
         Spacer(Modifier.height(12.dp))
-        Text(displayName, color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text(user.email ?: "", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(
-            onClick = { imagePicker.launch("image/*") },
-            enabled = !uploading
-        ) {
-            Icon(Icons.Default.PhotoCamera, null)
-            Spacer(Modifier.width(8.dp))
-            Text(if (uploading) "Загружаем..." else "Изменить фотографию")
-        }
-        if (status.isNotBlank()) {
-            Text(status, color = if (status.contains("не удалось", true) || status.contains("ошибка", true)) Color(0xFFFF6B86) else Violet, fontSize = 12.sp)
-        }
+        Text(displayName.ifBlank { "Пользователь" }, color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text("@${username.ifBlank { "username" }}", color = Violet, fontSize = 13.sp)
+        Text(user.email ?: "", color = Muted, fontSize = 12.sp)
         Spacer(Modifier.height(24.dp))
-        Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text("ТВОЙ АККАУНТ", color = Violet, fontSize = 10.sp, letterSpacing = 2.sp)
-                Spacer(Modifier.height(8.dp))
-                Text("ID: ${uid.take(12)}", color = Muted, fontSize = 12.sp)
+
+        Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("РЕДАКТИРОВАНИЕ ПРОФИЛЯ", color = Violet, fontSize = 10.sp, letterSpacing = 2.sp)
+                OutlinedTextField(value = displayName, onValueChange = { displayName = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Имя / ник") }, singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = White, unfocusedTextColor = White, focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF303750)))
+                OutlinedTextField(value = username, onValueChange = { username = it.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '_' } }, modifier = Modifier.fillMaxWidth(), label = { Text("Username без @") }, singleLine = true,
+                    supportingText = { Text("Латинские буквы, цифры и _", color = Muted) },
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = White, unfocusedTextColor = White, focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF303750)))
+                OutlinedTextField(value = description, onValueChange = { if (it.length <= 160) description = it }, modifier = Modifier.fillMaxWidth(), label = { Text("О себе") }, minLines = 2, maxLines = 4,
+                    supportingText = { Text("${description.length}/160", color = Muted) },
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = White, unfocusedTextColor = White, focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF303750)))
+                OutlinedButton(onClick = { imagePicker.launch("image/*") }, enabled = !uploading, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(8.dp)); Text(if (uploading) "Загружаем фото..." else "Изменить фотографию")
+                }
+                GradientButton(if (saving) "СОХРАНЯЕМ..." else "СОХРАНИТЬ ИЗМЕНЕНИЯ") {
+                    if (saving || uploading) return@GradientButton
+                    val cleanName = displayName.trim()
+                    val cleanUsername = username.trim().lowercase()
+                    if (cleanName.isBlank()) { status = "Укажи имя профиля"; return@GradientButton }
+                    if (cleanUsername.length < 3) { status = "Username должен содержать минимум 3 символа"; return@GradientButton }
+                    saving = true
+                    status = "Сохраняем профиль..."
+                    db.collection("users").whereEqualTo("usernameLower", cleanUsername).limit(2).get()
+                        .addOnSuccessListener { matches ->
+                            if (matches.documents.any { it.id != uid }) {
+                                saving = false
+                                status = "Этот username уже занят"
+                            } else {
+                                val updates = mapOf("name" to cleanName, "username" to cleanUsername, "usernameLower" to cleanUsername, "description" to description.trim())
+                                db.collection("users").document(uid).update(updates)
+                                    .addOnSuccessListener { displayName = cleanName; username = cleanUsername; saving = false; status = "Профиль сохранён!" }
+                                    .addOnFailureListener { saving = false; status = it.localizedMessage ?: "Не удалось сохранить профиль" }
+                            }
+                        }
+                        .addOnFailureListener { saving = false; status = it.localizedMessage ?: "Не удалось проверить username" }
+                }
             }
+        }
+        if (status.isNotBlank()) Text(status, color = if (status.contains("не удалось", true) || status.contains("занят", true) || status.contains("должен", true)) Color(0xFFFF6B86) else Violet, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp))
+        Spacer(Modifier.height(18.dp))
+        Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) { Text("ТВОЙ АККАУНТ", color = Violet, fontSize = 10.sp, letterSpacing = 2.sp); Spacer(Modifier.height(8.dp)); Text("ID: ${uid.take(12)}", color = Muted, fontSize = 12.sp) }
         }
         Spacer(Modifier.height(18.dp))
-        OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.Logout, null)
-            Spacer(Modifier.width(8.dp))
-            Text("Выйти из аккаунта")
-        }
+        OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Logout, null); Spacer(Modifier.width(8.dp)); Text("Выйти из аккаунта") }
+        Spacer(Modifier.height(20.dp))
     }
 }
 
@@ -762,6 +769,13 @@ fun Avatar(name: String, size: Int = 48) {
     Box(Modifier.size(size.dp).clip(CircleShape).background(Neon), contentAlignment = Alignment.Center) {
         Text(name.firstOrNull()?.uppercase() ?: "S", color = White, fontWeight = FontWeight.Bold, fontSize = (size / 2.5f).sp)
     }
+}
+
+@Composable
+fun ProfileAvatar(name: String, avatarUrl: String, size: Int = 48) {
+    if (avatarUrl.isNotBlank()) {
+        AsyncImage(model = avatarUrl, contentDescription = "Аватар $name", modifier = Modifier.size(size.dp).clip(CircleShape))
+    } else Avatar(name, size)
 }
 
 @Composable
