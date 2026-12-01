@@ -503,17 +503,19 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                 if (exception == null) {
                     val docs = snapshot?.documents.orEmpty()
                     messages = docs.map { doc ->
+                        val serverTime = doc.getTimestamp("createdAt")?.toDate()?.time
+                        val messageTime = serverTime ?: doc.getLong("createdAtLocal") ?: doc.getLong("createdAt") ?: 0L
                         ChatMessage(
                             doc.id,
                             doc.getString("senderId") ?: "",
                             doc.getString("text") ?: "",
-                            doc.getLong("createdAt") ?: 0L,
+                            messageTime,
                             doc.getString("type") ?: "text",
                             doc.getString("mediaUrl") ?: "",
                             doc.getLong("readAt") ?: 0L,
                             doc.getBoolean("delivered") ?: false
                         )
-                    }
+                    }.sortedBy { it.createdAt }
                     docs.filter { it.getString("senderId") != currentUid && (it.getLong("readAt") ?: 0L) == 0L }
                         .forEach { doc ->
                             doc.reference.update("readAt", System.currentTimeMillis())
@@ -540,7 +542,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                     val ref = db.collection("chats").document(chat.id)
                     ref.collection("messages").add(hashMapOf(
                         "senderId" to currentUid, "text" to label, "type" to mediaType,
-                        "mediaUrl" to url, "createdAt" to now, "delivered" to false, "readAt" to 0L
+                        "mediaUrl" to url, "createdAt" to FieldValue.serverTimestamp(),
+                        "createdAtLocal" to now, "delivered" to false, "readAt" to 0L
                     )).addOnSuccessListener { doc ->
                         doc.update("delivered", true)
                         ref.update("lastMessage", label, "updatedAt", now)
@@ -706,7 +709,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                     if (text.isNotEmpty()) {
                         val now = System.currentTimeMillis()
                         val chatRef = db.collection("chats").document(chat.id)
-                        val messageData = hashMapOf("senderId" to currentUid, "text" to text, "type" to "text", "createdAt" to now, "delivered" to false, "readAt" to 0L)
+                        val messageData = hashMapOf("senderId" to currentUid, "text" to text, "type" to "text", "createdAt" to FieldValue.serverTimestamp(), "createdAtLocal" to now, "delivered" to false, "readAt" to 0L)
                         chatRef.collection("messages").add(messageData)
                             .addOnSuccessListener { doc ->
                                 doc.update("delivered", true)
