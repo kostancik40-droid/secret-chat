@@ -232,6 +232,7 @@ fun AuthScreen(onSignedIn: () -> Unit) {
     }
 }
 
+
 @Composable
 fun MainShell(
     userName: String,
@@ -240,28 +241,102 @@ fun MainShell(
     onOpenChat: (ChatItem) -> Unit,
     onLogout: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().background(Bg)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Bg)
+    ) {
+
+        // Верхняя панель
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Bg)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             LogoMark(42)
+
             Spacer(Modifier.width(12.dp))
+
             Column(Modifier.weight(1f)) {
-                Text("SECRET CHAT", color = White, fontWeight = FontWeight.Black, fontSize = 19.sp)
-                Text("PRIVATE MESSAGING", color = Violet, fontSize = 9.sp, letterSpacing = 2.sp)
+                Text(
+                    "SECRET CHAT",
+                    color = White,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 19.sp
+                )
+
+                Text(
+                    "PRIVATE MESSAGING",
+                    color = Violet,
+                    fontSize = 9.sp,
+                    letterSpacing = 2.sp
+                )
             }
-            IconButton(onClick = onLogout) { Icon(Icons.Default.Logout, null, tint = Muted) }
+
+            IconButton(onClick = onLogout) {
+                Icon(
+                    Icons.Default.Logout,
+                    contentDescription = "Выйти",
+                    tint = Muted
+                )
+            }
         }
-        when (page) {
-            "chats" -> ChatsPage(onOpenChat)
-            "search" -> SearchPage(onOpenChat)
-            else -> ProfilePage(userName, onLogout)
+
+        // Основное содержимое экрана
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            when (page) {
+                "chats" -> ChatsPage(onOpenChat)
+
+                "search" -> SearchPage(onOpenChat)
+
+                "profile" -> ProfilePage(userName, onLogout)
+            }
         }
-        NavigationBar(containerColor = Panel) {
-            NavigationBarItem(selected = page == "chats", onClick = { onPage("chats") }, icon = { Icon(Icons.Default.Forum, null) }, label = { Text("Чаты") })
-            NavigationBarItem(selected = page == "search", onClick = { onPage("search") }, icon = { Icon(Icons.Default.Search, null) }, label = { Text("Поиск") })
-            NavigationBarItem(selected = page == "profile", onClick = { onPage("profile") }, icon = { Icon(Icons.Default.Person, null) }, label = { Text("Профиль") })
+
+        // Нижняя навигация
+        NavigationBar(
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = Panel
+        ) {
+
+            NavigationBarItem(
+                selected = page == "chats",
+                onClick = { onPage("chats") },
+                icon = {
+                    Icon(Icons.Default.Forum, null)
+                },
+                label = {
+                    Text("Чаты")
+                }
+            )
+
+            NavigationBarItem(
+                selected = page == "search",
+                onClick = { onPage("search") },
+                icon = {
+                    Icon(Icons.Default.Search, null)
+                },
+                label = {
+                    Text("Поиск")
+                }
+            )
+
+            NavigationBarItem(
+                selected = page == "profile",
+                onClick = { onPage("profile") },
+                icon = {
+                    Icon(Icons.Default.Person, null)
+                },
+                label = {
+                    Text("Профиль")
+                }
+            )
         }
     }
 }
