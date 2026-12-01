@@ -1,0 +1,565 @@
+package com.secretchat.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val Bg = Color(0xFF080A12)
+private val Panel = Color(0xFF111525)
+private val Panel2 = Color(0xFF171D32)
+private val Blue = Color(0xFF438BFF)
+private val Violet = Color(0xFF9B5CFF)
+private val Muted = Color(0xFF929AB2)
+private val White = Color(0xFFF4F6FF)
+private val Neon = Brush.linearGradient(listOf(Blue, Violet))
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val configured = initializeFirebase()
+        setContent { SecretChatApp(configured) }
+    }
+
+    private fun initializeFirebase(): Boolean {
+        if (FirebaseApp.getApps(this).isNotEmpty()) return true
+        val valuesPresent = listOf(
+            BuildConfig.FIREBASE_API_KEY,
+            BuildConfig.FIREBASE_APP_ID,
+            BuildConfig.FIREBASE_PROJECT_ID,
+            BuildConfig.FIREBASE_SENDER_ID
+        ).all { it.isNotBlank() && !it.startsWith("YOUR_") }
+        if (!valuesPresent) return false
+        return try {
+            val options = FirebaseOptions.Builder()
+                .setApiKey(BuildConfig.FIREBASE_API_KEY)
+                .setApplicationId(BuildConfig.FIREBASE_APP_ID)
+                .setProjectId(BuildConfig.FIREBASE_PROJECT_ID)
+                .setGcmSenderId(BuildConfig.FIREBASE_SENDER_ID)
+                .build()
+            FirebaseApp.initializeApp(this, options)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
+
+data class ChatItem(
+    val id: String,
+    val otherUid: String,
+    val name: String,
+    val username: String,
+    val lastMessage: String,
+    val updatedAt: Long
+)
+
+data class ChatMessage(
+    val id: String,
+    val senderId: String,
+    val text: String,
+    val createdAt: Long
+)
+
+@Composable
+fun SecretChatApp(firebaseReady: Boolean) {
+    var user by remember { mutableStateOf(if (firebaseReady) FirebaseAuth.getInstance().currentUser else null) }
+    var page by remember { mutableStateOf("chats") }
+    var selectedChat by remember { mutableStateOf<ChatItem?>(null) }
+    var notice by remember { mutableStateOf("") }
+
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Blue,
+            secondary = Violet,
+            background = Bg,
+            surface = Panel,
+            onBackground = White,
+            onSurface = White
+        )
+    ) {
+        Box(Modifier.fillMaxSize().background(Bg)) {
+            if (!firebaseReady) {
+                SetupRequiredScreen()
+            } else if (user == null) {
+                AuthScreen(onSignedIn = { user = FirebaseAuth.getInstance().currentUser })
+            } else if (selectedChat != null) {
+                ConversationScreen(
+                    chat = selectedChat!!,
+                    onBack = { selectedChat = null },
+                    currentUid = user!!.uid
+                )
+            } else {
+                MainShell(
+                    userName = user!!.displayName ?: "Пользователь",
+                    page = page,
+                    onPage = { page = it },
+                    onOpenChat = { selectedChat = it },
+                    onLogout = {
+                        FirebaseAuth.getInstance().signOut()
+                        user = null
+                    }
+                )
+            }
+            if (notice.isNotBlank()) {
+                LaunchedEffect(notice) {
+                    kotlinx.coroutines.delay(2500)
+                    notice = ""
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun SetupRequiredScreen() {
+    Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.fillMaxWidth().padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            LogoMark(76)
+            Text("SECRET CHAT", fontSize = 30.sp, fontWeight = FontWeight.Black, color = White)
+            Text("ТВОЁ ПРОСТРАНСТВО. ТВОИ ПРАВИЛА.", color = Violet, fontSize = 10.sp, letterSpacing = 2.sp)
+            Text(
+                "Приложение собрано, но для настоящих онлайн-аккаунтов нужно подключить Firebase. Открой README_SETUP.md в архиве и выполни настройку проекта Firebase.",
+                color = Muted, fontSize = 14.sp, lineHeight = 21.sp
+            )
+            Surface(color = Panel, shape = RoundedCornerShape(16.dp)) {
+                Text("Следующий шаг: подключить Firebase", Modifier.padding(16.dp), color = Blue, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+fun AuthScreen(onSignedIn: () -> Unit) {
+    var isRegister by remember { mutableStateOf(true) }
+    var name by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    Box(Modifier.fillMaxSize().background(Bg), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp).imePadding(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            LogoMark(64)
+            Text("SECRET CHAT", fontSize = 29.sp, fontWeight = FontWeight.Black, color = White)
+            Text(if (isRegister) "Создай свой закрытый мир" else "С возвращением", color = Muted)
+            if (isRegister) {
+                NeonField(name, { name = it }, "Твоё имя", Icons.Default.Person)
+                NeonField(username, { username = it.lowercase().replace(" ", "") }, "Имя пользователя", Icons.Default.AlternateEmail)
+            }
+            NeonField(email, { email = it }, "Электронная почта", Icons.Default.Email, keyboard = KeyboardType.Email)
+            NeonField(password, { password = it }, "Пароль (минимум 6 символов)", Icons.Default.Lock, password = true)
+            if (error.isNotBlank()) Text(error, color = Color(0xFFFF6B86), fontSize = 13.sp)
+            GradientButton(if (busy) "Подожди..." else if (isRegister) "СОЗДАТЬ АККАУНТ" else "ВОЙТИ") {
+                if (busy) return@GradientButton
+                if (email.isBlank() || password.length < 6 || (isRegister && (name.isBlank() || username.length < 3))) {
+                    error = "Проверь поля. Имя пользователя — от 3 символов, пароль — от 6."
+                    return@GradientButton
+                }
+                busy = true
+                error = ""
+                val auth = FirebaseAuth.getInstance()
+                if (isRegister) {
+                    auth.createUserWithEmailAndPassword(email.trim(), password)
+                        .addOnSuccessListener { result ->
+                            val uid = result.user?.uid ?: return@addOnSuccessListener
+                            val data = hashMapOf(
+                                "uid" to uid,
+                                "name" to name.trim(),
+                                "username" to username.trim(),
+                                "usernameLower" to username.trim().lowercase(),
+                                "email" to email.trim(),
+                                "createdAt" to System.currentTimeMillis()
+                            )
+                            FirebaseFirestore.getInstance().collection("users").document(uid).set(data)
+                                .addOnSuccessListener { busy = false; onSignedIn() }
+                                .addOnFailureListener { busy = false; error = it.localizedMessage ?: "Не удалось создать профиль" }
+                        }
+                        .addOnFailureListener { busy = false; error = it.localizedMessage ?: "Ошибка регистрации" }
+                } else {
+                    auth.signInWithEmailAndPassword(email.trim(), password)
+                        .addOnSuccessListener { busy = false; onSignedIn() }
+                        .addOnFailureListener { busy = false; error = it.localizedMessage ?: "Не удалось войти" }
+                }
+            }
+            TextButton(onClick = { isRegister = !isRegister; error = "" }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text(if (isRegister) "Уже есть аккаунт? Войти" else "Нет аккаунта? Зарегистрироваться", color = Blue)
+            }
+        }
+    }
+}
+
+@Composable
+fun MainShell(
+    userName: String,
+    page: String,
+    onPage: (String) -> Unit,
+    onOpenChat: (ChatItem) -> Unit,
+    onLogout: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().background(Bg)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LogoMark(42)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("SECRET CHAT", color = White, fontWeight = FontWeight.Black, fontSize = 19.sp)
+                Text("PRIVATE MESSAGING", color = Violet, fontSize = 9.sp, letterSpacing = 2.sp)
+            }
+            IconButton(onClick = onLogout) { Icon(Icons.Default.Logout, null, tint = Muted) }
+        }
+        when (page) {
+            "chats" -> ChatsPage(onOpenChat)
+            "search" -> SearchPage(onOpenChat)
+            else -> ProfilePage(userName, onLogout)
+        }
+        NavigationBar(containerColor = Panel) {
+            NavigationBarItem(selected = page == "chats", onClick = { onPage("chats") }, icon = { Icon(Icons.Default.Forum, null) }, label = { Text("Чаты") })
+            NavigationBarItem(selected = page == "search", onClick = { onPage("search") }, icon = { Icon(Icons.Default.Search, null) }, label = { Text("Поиск") })
+            NavigationBarItem(selected = page == "profile", onClick = { onPage("profile") }, icon = { Icon(Icons.Default.Person, null) }, label = { Text("Профиль") })
+        }
+    }
+}
+
+@Composable
+fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
+    val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+    var chats by remember { mutableStateOf<List<ChatItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+
+    DisposableEffect(uid) {
+        val registration: ListenerRegistration = FirebaseFirestore.getInstance().collection("chats")
+            .whereArrayContains("members", uid)
+            .addSnapshotListener { snapshot, exception ->
+                if (exception != null) { error = exception.localizedMessage ?: "Ошибка загрузки"; loading = false }
+                else {
+                    val docs = snapshot?.documents.orEmpty()
+                    chats = docs.mapNotNull { doc ->
+                        val members = doc.get("members") as? List<*> ?: return@mapNotNull null
+                        val other = members.filterIsInstance<String>().firstOrNull { it != uid } ?: return@mapNotNull null
+                        val names = doc.get("memberNames") as? Map<*, *>
+                        ChatItem(
+                            doc.id, other,
+                            names?.get(other) as? String ?: "Пользователь",
+                            "", doc.getString("lastMessage") ?: "Начните общение",
+                            doc.getLong("updatedAt") ?: 0L
+                        )
+                    }.sortedByDescending { it.updatedAt }
+                    loading = false
+                }
+            }
+        onDispose { registration.remove() }
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Text("Твои диалоги", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Все важные разговоры — в одном месте", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+        when {
+            loading -> CircularProgressIndicator(color = Violet, modifier = Modifier.align(Alignment.CenterHorizontally))
+            error.isNotBlank() -> Text(error, color = Color.Red)
+            chats.isEmpty() -> EmptyState("Пока здесь тихо", "Найди пользователя и начни первый разговор", Icons.Default.Forum)
+            else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(chats, key = { it.id }) { chat ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel)
+                            .clickable { onOpenChat(chat) }.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Avatar(chat.name)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(chat.name, color = White, fontWeight = FontWeight.SemiBold)
+                            Text(chat.lastMessage, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                        }
+                        Icon(Icons.Default.ChevronRight, null, tint = Muted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchPage(onOpenChat: (ChatItem) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<Map<String, Any>>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val uid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Text("Найти людей", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Ищи по имени пользователя", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+        NeonField(query, { query = it }, "@username", Icons.Default.Search)
+        Spacer(Modifier.height(10.dp))
+        GradientButton(if (loading) "Ищем..." else "НАЙТИ") {
+            if (query.trim().length < 2) { error = "Введи минимум 2 символа"; return@GradientButton }
+            loading = true; error = ""
+            FirebaseFirestore.getInstance().collection("users")
+                .orderBy("usernameLower")
+                .startAt(query.trim().lowercase())
+                .endAt(query.trim().lowercase() + "\uf8ff")
+                .limit(20).get()
+                .addOnSuccessListener { snap ->
+                    results = snap.documents.mapNotNull { it.data }.filter { it["uid"] != uid }
+                    loading = false
+                }
+                .addOnFailureListener { error = it.localizedMessage ?: "Ошибка поиска"; loading = false }
+        }
+        if (error.isNotBlank()) Text(error, color = Color(0xFFFF6B86), modifier = Modifier.padding(top = 8.dp))
+        Spacer(Modifier.height(14.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(results) { item ->
+                val otherUid = item["uid"] as? String ?: ""
+                val name = item["name"] as? String ?: "Пользователь"
+                val username = item["username"] as? String ?: ""
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Panel).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(name)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(name, color = White, fontWeight = FontWeight.SemiBold)
+                        Text("@$username", color = Muted, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = {
+                        val currentName = FirebaseAuth.getInstance().currentUser?.displayName ?: "Пользователь"
+                        val ids = listOf(uid, otherUid).sorted()
+                        val chatId = ids.joinToString("_")
+                        val data = hashMapOf(
+                            "members" to ids,
+                            "memberNames" to mapOf(uid to currentName, otherUid to name),
+                            "lastMessage" to "Диалог создан",
+                            "updatedAt" to System.currentTimeMillis()
+                        )
+                        FirebaseFirestore.getInstance().collection("chats").document(chatId).set(data, com.google.firebase.firestore.SetOptions.merge())
+                            .addOnSuccessListener {
+                                onOpenChat(ChatItem(chatId, otherUid, name, username, "Диалог создан", System.currentTimeMillis()))
+                            }
+                    }) { Text("Написать", color = Blue) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
+    var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var draft by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    val db = remember { FirebaseFirestore.getInstance() }
+
+    DisposableEffect(chat.id) {
+        val registration = db.collection("chats").document(chat.id).collection("messages")
+            .orderBy("createdAt")
+            .addSnapshotListener { snapshot, exception ->
+                if (exception == null) {
+                    messages = snapshot?.documents.orEmpty().map { doc ->
+                        ChatMessage(doc.id, doc.getString("senderId") ?: "", doc.getString("text") ?: "", doc.getLong("createdAt") ?: 0L)
+                    }
+                } else error = exception.localizedMessage ?: "Не удалось загрузить сообщения"
+            }
+        onDispose { registration.remove() }
+    }
+
+    Column(Modifier.fillMaxSize().background(Bg)) {
+        Row(Modifier.fillMaxWidth().background(Panel).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = White) }
+            Avatar(chat.name, 38)
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(chat.name, color = White, fontWeight = FontWeight.SemiBold)
+                Text("Личный диалог", color = Violet, fontSize = 11.sp)
+            }
+        }
+        if (error.isNotBlank()) Text(error, color = Color.Red, modifier = Modifier.padding(10.dp))
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
+            reverseLayout = false,
+            contentPadding = PaddingValues(vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(messages, key = { it.id }) { message ->
+                val mine = message.senderId == currentUid
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                    Column(
+                        Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(17.dp))
+                            .background(if (mine) Color(0xFF273B70) else Panel2).padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(message.text, color = White, fontSize = 14.sp)
+                        Text(formatTime(message.createdAt), color = Muted, fontSize = 9.sp, modifier = Modifier.align(Alignment.End).padding(top = 4.dp))
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().background(Panel).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = draft, onValueChange = { draft = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Сообщение...", color = Muted) },
+                shape = RoundedCornerShape(22.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = White, unfocusedTextColor = White,
+                    focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF303750),
+                    cursorColor = Blue
+                ),
+                maxLines = 4
+            )
+            Spacer(Modifier.width(8.dp))
+            IconButton(
+                onClick = {
+                    val text = draft.trim()
+                    if (text.isNotEmpty()) {
+                        val now = System.currentTimeMillis()
+                        val chatRef = db.collection("chats").document(chat.id)
+                        val messageData = hashMapOf("senderId" to currentUid, "text" to text, "createdAt" to now)
+                        chatRef.collection("messages").add(messageData)
+                            .addOnSuccessListener {
+                                chatRef.update("lastMessage", text, "updatedAt", now)
+                                draft = ""
+                            }
+                            .addOnFailureListener { error = it.localizedMessage ?: "Не удалось отправить" }
+                    }
+                },
+                modifier = Modifier.size(48.dp).clip(CircleShape).background(Neon)
+            ) { Icon(Icons.Default.Send, null, tint = White) }
+        }
+    }
+}
+
+@Composable
+fun ProfilePage(userName: String, onLogout: () -> Unit) {
+    val user = FirebaseAuth.getInstance().currentUser
+    Column(Modifier.fillMaxSize().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.height(30.dp))
+        Avatar(userName, 88)
+        Spacer(Modifier.height(16.dp))
+        Text(userName, color = White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text(user?.email ?: "", color = Muted, fontSize = 13.sp)
+        Spacer(Modifier.height(28.dp))
+        Surface(color = Panel, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text("ТВОЙ АККАУНТ", color = Violet, fontSize = 10.sp, letterSpacing = 2.sp)
+                Spacer(Modifier.height(8.dp))
+                Text("ID: ${user?.uid?.take(12) ?: "—"}", color = Muted, fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Logout, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Выйти из аккаунта")
+        }
+    }
+}
+
+@Composable
+fun NeonField(
+    value: String,
+    onValue: (String) -> Unit,
+    hint: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    keyboard: KeyboardType = KeyboardType.Text,
+    password: Boolean = false
+) {
+    OutlinedTextField(
+        value = value, onValueChange = onValue, modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text(hint, color = Muted, fontSize = 13.sp) },
+        leadingIcon = { Icon(icon, null, tint = Violet) },
+        singleLine = true,
+        visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        shape = RoundedCornerShape(15.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = White, unfocusedTextColor = White,
+            focusedBorderColor = Blue, unfocusedBorderColor = Color(0xFF2A3047),
+            cursorColor = Violet
+        )
+    )
+}
+
+@Composable
+fun GradientButton(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(15.dp))
+            .background(Neon).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = White, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+    }
+}
+
+@Composable
+fun LogoMark(size: Int) {
+    Box(
+        Modifier.size(size.dp).clip(RoundedCornerShape((size / 3).dp)).background(Neon),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.Default.Forum, null, tint = White, modifier = Modifier.size((size * .52f).dp))
+    }
+}
+
+@Composable
+fun Avatar(name: String, size: Int = 48) {
+    Box(Modifier.size(size.dp).clip(CircleShape).background(Neon), contentAlignment = Alignment.Center) {
+        Text(name.firstOrNull()?.uppercase() ?: "S", color = White, fontWeight = FontWeight.Bold, fontSize = (size / 2.5f).sp)
+    }
+}
+
+@Composable
+fun EmptyState(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Column(Modifier.fillMaxWidth().padding(top = 55.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, tint = Violet, modifier = Modifier.size(54.dp))
+        Spacer(Modifier.height(14.dp))
+        Text(title, color = White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text(subtitle, color = Muted, fontSize = 13.sp)
+    }
+}
+
+fun formatTime(time: Long): String =
+    if (time <= 0L) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(time))
