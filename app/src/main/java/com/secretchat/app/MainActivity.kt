@@ -1072,7 +1072,6 @@ private fun VideoCircleMessage(url: String) {
                 PlayerView(viewContext).apply {
                     this.player = player
                     useController = false
-                    setSurfaceType(PlayerView.SURFACE_TYPE_TEXTURE_VIEW)
                 }
             },
             modifier = Modifier.fillMaxSize(),
