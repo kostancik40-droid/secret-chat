@@ -36,6 +36,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -45,6 +46,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,8 +56,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
@@ -174,7 +180,8 @@ data class ChatMessage(
     val durationMs: Long = 0L,
     val replyToId: String = "",
     val replyToText: String = "",
-    val reactions: Map<String, List<String>> = emptyMap()
+    val reactions: Map<String, List<String>> = emptyMap(),
+    val pinnedBy: List<String> = emptyList()
 )
 
 @Composable
@@ -703,6 +710,7 @@ fun SearchPage(onOpenChat: (ChatItem) -> Unit) {
 fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     val messageListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     var draft by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var recording by remember { mutableStateOf(false) }
@@ -717,6 +725,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var stickerCropUri by remember { mutableStateOf<Uri?>(null) }
     var showPeerProfile by remember { mutableStateOf(false) }
     var selectedPhotoUrl by remember { mutableStateOf<String?>(null) }
+    var selectedVideoUrl by remember { mutableStateOf<String?>(null) }
+    var showMediaGallery by remember { mutableStateOf(false) }
     var selectedMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingMessageId by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
@@ -837,7 +847,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                             doc.getLong("durationMs") ?: 0L,
                             doc.getString("replyToId") ?: "",
                             doc.getString("replyToText") ?: "",
-                            reactionMap
+                            reactionMap,
+                            (doc.get("pinnedBy") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
                         )
                     }.sortedBy { it.createdAt }
                     docs.filter { it.getString("senderId") != currentUid && (it.getLong("readAt") ?: 0L) == 0L }
@@ -923,6 +934,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             } catch (e: Exception) { error = e.localizedMessage ?: "Не удалось начать запись" }
         } else error = "Разреши доступ к микрофону для записи голосовых"
     }
+    val pinnedMessage = messages.lastOrNull { it.pinnedBy.isNotEmpty() }
     Column(Modifier.fillMaxSize().background(Color.Transparent)) {
         Row(
             Modifier.fillMaxWidth()
@@ -943,7 +955,30 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                         color = if (peerTyping) Color(0xFF69E6B1) else Color(0xFFB7B7FF), fontSize = 10.sp)
                 }
             }
+            IconButton(onClick = { showMediaGallery = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Collections, "Медиа чата", tint = Color(0xFF9BCBFF), modifier = Modifier.size(20.dp)) }
             IconButton(onClick = { showThemePicker = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Palette, "Оформление чата", tint = Color(0xFFE0D7FF), modifier = Modifier.size(20.dp)) }
+        }
+        pinnedMessage?.let { pinned ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(Color(0x883A4D82))
+                    .clickable {
+                        val index = messages.indexOfFirst { it.id == pinned.id }
+                        if (index >= 0) coroutineScope.launch { messageListState.animateScrollToItem(index) }
+                    }
+                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.PushPin, null, tint = Color(0xFF9BCBFF), modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("ЗАКРЕПЛЁННОЕ СООБЩЕНИЕ", color = Color(0xFF9BCBFF), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text(pinned.text.ifBlank { when (pinned.type) { "photo" -> "Фотография"; "video" -> "Видео"; "audio" -> "Голосовое сообщение"; else -> "Вложение" } },
+                        color = White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
+            }
         }
         LazyColumn(
             state = messageListState,
@@ -965,6 +1000,18 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                                 if (mine) Brush.linearGradient(listOf(Color(0xC34D78D8), Color(0xB65D4FC4)))
                                 else Brush.linearGradient(listOf(Color(0xA82A3A61), Color(0xA84C3D78)))
                             )
+                            .pointerInput(message.id) {
+                                var dragDistance = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { dragDistance = 0f },
+                                    onHorizontalDrag = { _, amount -> if (amount > 0f) dragDistance += amount },
+                                    onDragEnd = {
+                                        if (dragDistance > 72f) replyTarget = message
+                                        dragDistance = 0f
+                                    },
+                                    onDragCancel = { dragDistance = 0f }
+                                )
+                            }
                             .combinedClickable(
                                 onClick = {},
                                 onDoubleClick = { toggleMessageReaction(message.id, "❤️") },
@@ -1263,6 +1310,64 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             ) { Icon(Icons.Default.Send, null, tint = White, modifier = Modifier.size(19.dp)) }
         }
     }
+    if (showMediaGallery) {
+        val mediaItems = messages.filter { it.type == "photo" || it.type == "video" }.asReversed()
+        Dialog(onDismissRequest = { showMediaGallery = false }) {
+            Surface(color = Panel2, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)) {
+                Column(Modifier.padding(15.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("МЕДИА ДИАЛОГА", color = Color(0xFF9BCBFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                            Text("Фото и видео", color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(onClick = { showMediaGallery = false }) { Icon(Icons.Default.Close, "Закрыть", tint = Muted) }
+                    }
+                    if (mediaItems.isEmpty()) {
+                        Text("Здесь пока нет фотографий и видео", color = Muted, modifier = Modifier.padding(vertical = 28.dp))
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 510.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            items(mediaItems, key = { it.id }) { media ->
+                                Box(
+                                    Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF263354))
+                                        .clickable {
+                                            showMediaGallery = false
+                                            if (media.type == "photo") selectedPhotoUrl = media.mediaUrl else selectedVideoUrl = media.mediaUrl
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (media.type == "photo") {
+                                        AsyncImage(model = media.mediaUrl, contentDescription = "Фото из переписки", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    } else {
+                                        Icon(Icons.Default.PlayCircleFilled, "Открыть видео", tint = White, modifier = Modifier.size(42.dp))
+                                        Text("ВИДЕО", color = White, fontSize = 9.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (selectedVideoUrl != null) {
+        Dialog(onDismissRequest = { selectedVideoUrl = null }) {
+            Surface(color = Panel2, shape = RoundedCornerShape(20.dp), modifier = Modifier.padding(8.dp)) {
+                Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Просмотр видео", color = White, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        IconButton(onClick = { selectedVideoUrl = null }) { Icon(Icons.Default.Close, null, tint = Muted) }
+                    }
+                    VideoCircleMessage(selectedVideoUrl!!)
+                }
+            }
+        }
+    }
     if (showPeerProfile) PublicProfileDialog(chat.otherUid, chat.name, chat.avatarUrl) { showPeerProfile = false }
     if (showThemePicker) AlertDialog(onDismissRequest = { showThemePicker = false }, containerColor = Panel2,
         title = { Text("Оформление чата", color = White) }, text = { Column {
@@ -1286,6 +1391,22 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                         listOf("❤️", "😂", "🔥", "👍", "😮", "😢").forEach { emoji ->
                             TextButton(onClick = { toggleMessageReaction(target.id, emoji); selectedMessage = null }) { Text(emoji, fontSize = 20.sp) }
                         }
+                    }
+                    TextButton(
+                        onClick = {
+                            val messageRef = db.collection("chats").document(chat.id)
+                                .collection("messages").document(target.id)
+                            val update = if (currentUid in target.pinnedBy) FieldValue.arrayRemove(currentUid)
+                                else FieldValue.arrayUnion(currentUid)
+                            messageRef.update("pinnedBy", update)
+                                .addOnFailureListener { exception -> error = exception.localizedMessage ?: "Не удалось закрепить сообщение" }
+                            selectedMessage = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.PushPin, null, tint = Color(0xFF9BCBFF))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (currentUid in target.pinnedBy) "Открепить сообщение" else "Закрепить сообщение", color = White)
                     }
                     if (mine) {
                         Divider(color = Color.White.copy(alpha = 0.10f))
