@@ -718,6 +718,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var showPeerProfile by remember { mutableStateOf(false) }
     var selectedPhotoUrl by remember { mutableStateOf<String?>(null) }
     var selectedMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var editingMessageId by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
     var peerTyping by remember { mutableStateOf(false) }
     var peerOnline by remember { mutableStateOf(false) }
@@ -725,6 +726,29 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var chatTheme by remember { mutableStateOf("blue") }
     val context = LocalContext.current
     val db = remember { FirebaseFirestore.getInstance() }
+
+    fun toggleMessageReaction(messageId: String, emoji: String) {
+        val messageRef = db.collection("chats").document(chat.id)
+            .collection("messages").document(messageId)
+        db.runTransaction { transaction ->
+            val snapshot = transaction.get(messageRef)
+            val stored = snapshot.get("reactions") as? Map<*, *> ?: emptyMap<Any, Any>()
+            val updated = mutableMapOf<String, Any>()
+            stored.forEach { (key, value) ->
+                if (key is String) {
+                    val members = (value as? List<*>)?.filterIsInstance<String>().orEmpty()
+                    if (members.isNotEmpty()) updated[key] = members
+                }
+            }
+            val members = (updated[emoji] as? List<*>)?.filterIsInstance<String>().orEmpty().toMutableList()
+            if (currentUid in members) members.remove(currentUid) else members.add(currentUid)
+            if (members.isEmpty()) updated.remove(emoji) else updated[emoji] = members
+            transaction.update(messageRef, "reactions", updated)
+            null
+        }.addOnFailureListener { exception ->
+            error = "Не удалось сохранить реакцию: " + (exception.localizedMessage ?: "ошибка базы данных")
+        }
+    }
 
     val chatRef = remember(chat.id) { db.collection("chats").document(chat.id) }
     val myBubbleColor = when (chatTheme) {
@@ -941,7 +965,11 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                                 if (mine) Brush.linearGradient(listOf(Color(0xC34D78D8), Color(0xB65D4FC4)))
                                 else Brush.linearGradient(listOf(Color(0xA82A3A61), Color(0xA84C3D78)))
                             )
-                            .combinedClickable(onClick = {}, onLongClick = { selectedMessage = message })
+                            .combinedClickable(
+                                onClick = {},
+                                onDoubleClick = { toggleMessageReaction(message.id, "❤️") },
+                                onLongClick = { selectedMessage = message }
+                            )
                             .padding(horizontal = 9.dp, vertical = 4.dp)
                     ) {
                         if (message.replyToText.isNotBlank()) Text("↪ ${message.replyToText}", color = Color(0xFFC6B7FF), fontSize = 11.sp,
@@ -1051,6 +1079,18 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             }
         }
         if (error.isNotBlank()) Text(error, color = if (error.contains("Отправляем") || error.contains("запись")) Violet else Color(0xFFFF8297), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+        if (editingMessageId.isNotBlank()) Row(
+            Modifier.fillMaxWidth().background(Color(0xAA252B50)).padding(horizontal = 11.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("РЕДАКТИРОВАНИЕ СООБЩЕНИЯ", color = Violet, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("Измени текст и нажми отправить", color = White, fontSize = 12.sp)
+            }
+            IconButton(onClick = { editingMessageId = ""; draft = "" }) {
+                Icon(Icons.Default.Close, null, tint = Muted)
+            }
+        }
         if (replyTarget != null) Row(Modifier.fillMaxWidth().background(Color(0xAA252B50)).padding(horizontal = 11.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("ОТВЕТ НА СООБЩЕНИЕ", color = Violet, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -1145,7 +1185,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             OutlinedTextField(
                 value = draft, onValueChange = { draft = it },
                 modifier = Modifier.weight(1f).height(56.dp),
-                placeholder = { Text("Сообщение...", color = Muted, fontSize = 14.sp) },
+                placeholder = { Text(if (editingMessageId.isNotBlank()) "Изменить сообщение..." else "Сообщение...", color = Muted, fontSize = 14.sp) },
                 shape = RoundedCornerShape(18.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = White, unfocusedTextColor = White,
@@ -1160,7 +1200,24 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             IconButton(
                 onClick = {
                     val text = draft.trim()
-                    if (text.isNotEmpty()) {
+                    if (text.isNotEmpty() && editingMessageId.isNotBlank()) {
+                        val messageId = editingMessageId
+                        db.collection("chats").document(chat.id).collection("messages")
+                            .document(messageId).update("text", text, "edited", true, "editedAt", System.currentTimeMillis())
+                            .addOnSuccessListener {
+                                messages = messages.map { if (it.id == messageId) it.copy(text = text) else it }
+                                val latest = messages.maxByOrNull { it.createdAt }
+                                if (latest?.id == messageId) {
+                                    db.collection("chats").document(chat.id).update("lastMessage", text, "updatedAt", System.currentTimeMillis())
+                                }
+                                draft = ""
+                                editingMessageId = ""
+                                error = ""
+                            }
+                            .addOnFailureListener { exception ->
+                                error = exception.localizedMessage ?: "Не удалось изменить сообщение"
+                            }
+                    } else if (text.isNotEmpty()) {
                         val now = System.currentTimeMillis()
                         val chatRef = db.collection("chats").document(chat.id)
                         val messageRef = chatRef.collection("messages").document()
@@ -1217,38 +1274,51 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
         } }, confirmButton = { TextButton(onClick = { showThemePicker = false }) { Text("Закрыть", color = Muted) } })
     if (selectedMessage != null) {
         val target = selectedMessage!!
-        AlertDialog(onDismissRequest = { selectedMessage = null }, containerColor = Panel2,
-            title = { Text("Действия с сообщением", color = White) }, text = { Column {
-                Text("Поставить реакцию", color = Muted, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    listOf("❤️", "😂", "🔥", "👍", "😮", "😢").forEach { emoji -> TextButton(onClick = {
-                        val messageRef = db.collection("chats").document(chat.id)
-                            .collection("messages").document(target.id)
-                        // Читаем актуальные реакции внутри транзакции, чтобы не перезаписывать
-                        // изменения из устаревшего target.reactions и не терять реакцию.
-                        db.runTransaction { transaction ->
-                            val snapshot = transaction.get(messageRef)
-                            val stored = snapshot.get("reactions") as? Map<*, *> ?: emptyMap<Any, Any>()
-                            val updated = mutableMapOf<String, Any>()
-                            stored.forEach { (key, value) ->
-                                if (key is String) {
-                                    val members = (value as? List<*>)?.filterIsInstance<String>().orEmpty()
-                                    if (members.isNotEmpty()) updated[key] = members
-                                }
-                            }
-                            val members = (updated[emoji] as? List<*>)?.filterIsInstance<String>().orEmpty().toMutableList()
-                            if (currentUid in members) members.remove(currentUid) else members.add(currentUid)
-                            if (members.isEmpty()) updated.remove(emoji) else updated[emoji] = members
-                            transaction.update(messageRef, "reactions", updated)
-                            null
-                        }.addOnFailureListener { exception ->
-                            error = "Не удалось сохранить реакцию: ${exception.localizedMessage ?: "ошибка базы данных"}"
+        val mine = target.senderId == currentUid
+        AlertDialog(
+            onDismissRequest = { selectedMessage = null },
+            containerColor = Panel2,
+            title = { Text("Действия с сообщением", color = White) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Быстрая реакция", color = Muted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf("❤️", "😂", "🔥", "👍", "😮", "😢").forEach { emoji ->
+                            TextButton(onClick = { toggleMessageReaction(target.id, emoji); selectedMessage = null }) { Text(emoji, fontSize = 20.sp) }
                         }
-                        selectedMessage = null
-                    }) { Text(emoji, fontSize = 20.sp) } }
+                    }
+                    if (mine) {
+                        Divider(color = Color.White.copy(alpha = 0.10f))
+                        if (target.type == "text") TextButton(
+                            onClick = { draft = target.text; editingMessageId = target.id; replyTarget = null; selectedMessage = null },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Edit, null, tint = Violet)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Изменить сообщение", color = White)
+                        }
+                        TextButton(
+                            onClick = {
+                                db.collection("chats").document(chat.id).collection("messages").document(target.id).delete()
+                                    .addOnSuccessListener {
+                                        messages = messages.filterNot { it.id == target.id }
+                                        if (editingMessageId == target.id) { editingMessageId = ""; draft = "" }
+                                    }
+                                    .addOnFailureListener { exception -> error = exception.localizedMessage ?: "Не удалось удалить сообщение" }
+                                selectedMessage = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Delete, null, tint = Color(0xFFFF718A))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Удалить сообщение", color = Color(0xFFFF718A))
+                        }
+                    }
                 }
-            } }, confirmButton = { TextButton(onClick = { replyTarget = target; selectedMessage = null }) { Text("Ответить", color = Violet) } },
-            dismissButton = { TextButton(onClick = { selectedMessage = null }) { Text("Закрыть", color = Muted) } })
+            },
+            confirmButton = { TextButton(onClick = { replyTarget = target; selectedMessage = null }) { Text("Ответить", color = Violet) } },
+            dismissButton = { TextButton(onClick = { selectedMessage = null }) { Text("Закрыть", color = Muted) } }
+        )
     }
     if (selectedPhotoUrl != null) FullScreenPhotoDialog(selectedPhotoUrl!!) { selectedPhotoUrl = null }
 }
