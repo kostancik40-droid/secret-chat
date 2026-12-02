@@ -456,10 +456,12 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
             chats.isEmpty() -> EmptyState("Пока здесь тихо", "Найди пользователя и начни первый разговор", Icons.Default.Forum)
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(11.dp), contentPadding = PaddingValues(bottom = 12.dp)) {
                 items(chats, key = { it.id }) { chat ->
+                    var menuOpen by remember(chat.id) { mutableStateOf(false) }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
                             .background(Brush.linearGradient(listOf(Color(0xFF1C2542), Color(0xFF151A2D))))
-                            .clickable { onOpenChat(chat) }.padding(15.dp),
+                            .combinedClickable(onClick = { onOpenChat(chat) }, onLongClick = { menuOpen = true })
+                            .padding(15.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(Modifier.size(58.dp).clip(CircleShape).background(Neon).padding(2.dp)) {
@@ -471,7 +473,44 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
                             Spacer(Modifier.height(4.dp))
                             Text(chat.lastMessage, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
                         }
+                        if (chat.pinned) Icon(Icons.Default.PushPin, "Закреплён", tint = Violet, modifier = Modifier.size(16.dp))
                         Icon(Icons.Default.ChevronRight, null, tint = Violet)
+                    }
+                    if (menuOpen) {
+                        AlertDialog(
+                            onDismissRequest = { menuOpen = false },
+                            title = { Text("Управление чатом", color = White) },
+                            text = {
+                                Column {
+                                    TextButton(onClick = {
+                                        val ref = FirebaseFirestore.getInstance().collection("chats").document(chat.id)
+                                        ref.update("pinnedBy", if (chat.pinned) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid))
+                                        menuOpen = false
+                                    }, modifier = Modifier.fillMaxWidth()) {
+                                        Text(if (chat.pinned) "Открепить чат" else "Закрепить чат", color = Violet)
+                                    }
+                                    TextButton(onClick = {
+                                        val ref = FirebaseFirestore.getInstance().collection("chats").document(chat.id)
+                                        ref.collection("messages").get().addOnSuccessListener { snap ->
+                                            snap.documents.chunked(450).forEach { group ->
+                                                val batch = FirebaseFirestore.getInstance().batch()
+                                                group.forEach { batch.delete(it.reference) }
+                                                batch.commit()
+                                            }
+                                            ref.update("lastMessage", "История очищена", "updatedAt", System.currentTimeMillis())
+                                        }
+                                        menuOpen = false
+                                    }, modifier = Modifier.fillMaxWidth()) { Text("Очистить историю", color = Color(0xFFFFC56B)) }
+                                    TextButton(onClick = {
+                                        FirebaseFirestore.getInstance().collection("chats").document(chat.id)
+                                            .update("hiddenFor", FieldValue.arrayUnion(uid))
+                                        menuOpen = false
+                                    }, modifier = Modifier.fillMaxWidth()) { Text("Удалить чат", color = Color(0xFFFF718D)) }
+                                }
+                            },
+                            confirmButton = { TextButton(onClick = { menuOpen = false }) { Text("Закрыть", color = Muted) } },
+                            containerColor = Panel2
+                        )
                     }
                 }
             }
