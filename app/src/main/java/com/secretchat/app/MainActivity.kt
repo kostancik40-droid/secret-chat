@@ -36,6 +36,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -53,6 +54,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -174,7 +177,8 @@ data class ChatMessage(
     val durationMs: Long = 0L,
     val replyToId: String = "",
     val replyToText: String = "",
-    val reactions: Map<String, List<String>> = emptyMap()
+    val reactions: Map<String, List<String>> = emptyMap(),
+    val pinnedBy: List<String> = emptyList()
 )
 
 @Composable
@@ -703,6 +707,7 @@ fun SearchPage(onOpenChat: (ChatItem) -> Unit) {
 fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     val messageListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     var draft by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var recording by remember { mutableStateOf(false) }
@@ -837,7 +842,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                             doc.getLong("durationMs") ?: 0L,
                             doc.getString("replyToId") ?: "",
                             doc.getString("replyToText") ?: "",
-                            reactionMap
+                            reactionMap,
+                            (doc.get("pinnedBy") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
                         )
                     }.sortedBy { it.createdAt }
                     docs.filter { it.getString("senderId") != currentUid && (it.getLong("readAt") ?: 0L) == 0L }
@@ -923,6 +929,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             } catch (e: Exception) { error = e.localizedMessage ?: "Не удалось начать запись" }
         } else error = "Разреши доступ к микрофону для записи голосовых"
     }
+    val pinnedMessage = messages.lastOrNull { it.pinnedBy.isNotEmpty() }
     Column(Modifier.fillMaxSize().background(Color.Transparent)) {
         Row(
             Modifier.fillMaxWidth()
@@ -945,6 +952,28 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             }
             IconButton(onClick = { showThemePicker = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Palette, "Оформление чата", tint = Color(0xFFE0D7FF), modifier = Modifier.size(20.dp)) }
         }
+        pinnedMessage?.let { pinned ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(Color(0x883A4D82))
+                    .clickable {
+                        val index = messages.indexOfFirst { it.id == pinned.id }
+                        if (index >= 0) coroutineScope.launch { messageListState.animateScrollToItem(index) }
+                    }
+                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.PushPin, null, tint = Color(0xFF9BCBFF), modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("ЗАКРЕПЛЁННОЕ СООБЩЕНИЕ", color = Color(0xFF9BCBFF), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text(pinned.text.ifBlank { when (pinned.type) { "photo" -> "Фотография"; "video" -> "Видео"; "audio" -> "Голосовое сообщение"; else -> "Вложение" } },
+                        color = White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
+            }
+        }
         LazyColumn(
             state = messageListState,
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 9.dp),
@@ -965,6 +994,18 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                                 if (mine) Brush.linearGradient(listOf(Color(0xC34D78D8), Color(0xB65D4FC4)))
                                 else Brush.linearGradient(listOf(Color(0xA82A3A61), Color(0xA84C3D78)))
                             )
+                            .pointerInput(message.id) {
+                                var dragDistance = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { dragDistance = 0f },
+                                    onHorizontalDrag = { _, amount -> if (amount > 0f) dragDistance += amount },
+                                    onDragEnd = {
+                                        if (dragDistance > 72f) replyTarget = message
+                                        dragDistance = 0f
+                                    },
+                                    onDragCancel = { dragDistance = 0f }
+                                )
+                            }
                             .combinedClickable(
                                 onClick = {},
                                 onDoubleClick = { toggleMessageReaction(message.id, "❤️") },
@@ -1286,6 +1327,22 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                         listOf("❤️", "😂", "🔥", "👍", "😮", "😢").forEach { emoji ->
                             TextButton(onClick = { toggleMessageReaction(target.id, emoji); selectedMessage = null }) { Text(emoji, fontSize = 20.sp) }
                         }
+                    }
+                    TextButton(
+                        onClick = {
+                            val messageRef = db.collection("chats").document(chat.id)
+                                .collection("messages").document(target.id)
+                            val update = if (currentUid in target.pinnedBy) FieldValue.arrayRemove(currentUid)
+                                else FieldValue.arrayUnion(currentUid)
+                            messageRef.update("pinnedBy", update)
+                                .addOnFailureListener { exception -> error = exception.localizedMessage ?: "Не удалось закрепить сообщение" }
+                            selectedMessage = null
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.PushPin, null, tint = Color(0xFF9BCBFF))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (currentUid in target.pinnedBy) "Открепить сообщение" else "Закрепить сообщение", color = White)
                     }
                     if (mine) {
                         Divider(color = Color.White.copy(alpha = 0.10f))
