@@ -702,6 +702,12 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                     messages = docs.map { doc ->
                         val serverTime = doc.getTimestamp("createdAt")?.toDate()?.time
                         val messageTime = serverTime ?: doc.getLong("createdAtLocal") ?: doc.getLong("createdAt") ?: 0L
+                        val reactionMap: Map<String, List<String>> =
+                            (doc.get("reactions") as? Map<*, *>)?.entries
+                                ?.filter { it.key is String }
+                                ?.associate { entry ->
+                                    (entry.key as String) to ((entry.value as? List<*>)?.filterIsInstance<String>() ?: emptyList<String>())
+                                } ?: emptyMap()
                         ChatMessage(
                             doc.id,
                             doc.getString("senderId") ?: "",
@@ -714,12 +720,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                             doc.getLong("durationMs") ?: 0L,
                             doc.getString("replyToId") ?: "",
                             doc.getString("replyToText") ?: "",
-                            (doc.get("reactions") as? Map<*, *>)?.entries?.mapNotNull { entry ->
-                                val emoji = entry.key as? String
-                                if (emoji == null) null else emoji to (
-                                    (entry.value as? List<*>)?.filterIsInstance<String>() ?: emptyList<String>()
-                                )
-                            }?.toMap() ?: emptyMap<String, List<String>>()
+                            reactionMap
                         )
                     }.sortedBy { it.createdAt }
                     docs.filter { it.getString("senderId") != currentUid && (it.getLong("readAt") ?: 0L) == 0L }
