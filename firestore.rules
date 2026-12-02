@@ -27,7 +27,37 @@ service cloud.firestore {
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 5000
           && request.resource.data.type in ['text', 'voice', 'video'];
-        allow update, delete: if false;
+        // Участник чата может менять только реакции сообщения.
+        // Автор может редактировать только собственные текстовые сообщения.
+        // Отдельно разрешены служебные отметки доставки и прочтения.
+        allow update: if isMember() && (
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+            && request.resource.data.reactions is map
+          )
+          ||
+          (
+            resource.data.senderId == request.auth.uid
+            && resource.data.type == 'text'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'edited', 'editedAt'])
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 5000
+            && request.resource.data.edited == true
+          )
+          ||
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt'])
+            && request.resource.data.readAt is int
+          )
+          ||
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['delivered'])
+            && request.resource.data.delivered is bool
+          )
+        );
+        // Удалять сообщение может только его автор.
+        allow delete: if isMember() && resource.data.senderId == request.auth.uid;
       }
     }
   }
