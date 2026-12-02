@@ -113,9 +113,12 @@ class MainActivity : ComponentActivity() {
         presenceHandler.removeCallbacks(presenceHeartbeat); updateMyPresence(false); super.onStop()
     }
     private fun updateMyPresence(online: Boolean) {
-        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
-        FirebaseFirestore.getInstance().collection("users").document(uid)
-            .set(mapOf("isOnline" to online, "lastSeen" to System.currentTimeMillis()), com.google.firebase.firestore.SetOptions.merge())
+        if (FirebaseApp.getApps(this).isEmpty()) return
+        try {
+            val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+            FirebaseFirestore.getInstance().collection("users").document(uid)
+                .set(mapOf("isOnline" to online, "lastSeen" to System.currentTimeMillis()), com.google.firebase.firestore.SetOptions.merge())
+        } catch (_: Exception) { }
     }
 
     private fun initializeFirebase(): Boolean {
@@ -753,7 +756,9 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                             } catch (_: Exception) { 0L }
                         } else 0L,
                         "createdAt" to FieldValue.serverTimestamp(),
-                        "createdAtLocal" to now, "delivered" to false, "readAt" to 0L
+                        "createdAtLocal" to now, "delivered" to false, "readAt" to 0L,
+                        "replyToId" to (replyTarget?.id ?: ""),
+                        "replyToText" to (replyTarget?.text?.take(90) ?: label)
                     )).addOnSuccessListener { doc ->
                         doc.update("delivered", true)
                         ref.update("lastMessage", label, "updatedAt", now)
@@ -1059,6 +1064,44 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             dismissButton = { TextButton(onClick = { selectedMessage = null }) { Text("Закрыть", color = Muted) } })
     }
     if (selectedPhotoUrl != null) FullScreenPhotoDialog(selectedPhotoUrl!!) { selectedPhotoUrl = null }
+}
+
+@Composable
+fun FullScreenPhotoDialog(url: String, onDismiss: () -> Unit) {
+    var scale by remember(url) { mutableFloatStateOf(1f) }
+    var offset by remember(url) { mutableStateOf(Offset.Zero) }
+    val transformState = rememberTransformableState { zoom, pan, _ ->
+        scale = (scale * zoom).coerceIn(1f, 5f)
+        offset = if (scale > 1f) offset + pan else Offset.Zero
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            AsyncImage(
+                model = url,
+                contentDescription = "Фотография на весь экран",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
+                    .transformable(transformState)
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.TopEnd).padding(18.dp)
+                    .size(46.dp).clip(CircleShape).background(Color(0x990B1020))
+            ) { Icon(Icons.Default.Close, "Закрыть фотографию", tint = White) }
+            Text(
+                "Сведи или разведи пальцы, чтобы изменить масштаб",
+                color = Color(0xFFCCCCCC),
+                fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)
+            )
+        }
+    }
 }
 
 @Composable
