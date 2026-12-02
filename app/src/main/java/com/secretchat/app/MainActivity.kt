@@ -46,6 +46,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -722,6 +724,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var stickerCropUri by remember { mutableStateOf<Uri?>(null) }
     var showPeerProfile by remember { mutableStateOf(false) }
     var selectedPhotoUrl by remember { mutableStateOf<String?>(null) }
+    var selectedVideoUrl by remember { mutableStateOf<String?>(null) }
+    var showMediaGallery by remember { mutableStateOf(false) }
     var selectedMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingMessageId by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
@@ -950,6 +954,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                         color = if (peerTyping) Color(0xFF69E6B1) else Color(0xFFB7B7FF), fontSize = 10.sp)
                 }
             }
+            IconButton(onClick = { showMediaGallery = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Collections, "Медиа чата", tint = Color(0xFF9BCBFF), modifier = Modifier.size(20.dp)) }
             IconButton(onClick = { showThemePicker = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Palette, "Оформление чата", tint = Color(0xFFE0D7FF), modifier = Modifier.size(20.dp)) }
         }
         pinnedMessage?.let { pinned ->
@@ -1302,6 +1307,64 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                 },
                 modifier = Modifier.size(40.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF62B8FF), Color(0xFF9165F5))))
             ) { Icon(Icons.Default.Send, null, tint = White, modifier = Modifier.size(19.dp)) }
+        }
+    }
+    if (showMediaGallery) {
+        val mediaItems = messages.filter { it.type == "photo" || it.type == "video" }.asReversed()
+        Dialog(onDismissRequest = { showMediaGallery = false }) {
+            Surface(color = Panel2, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)) {
+                Column(Modifier.padding(15.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("МЕДИА ДИАЛОГА", color = Color(0xFF9BCBFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                            Text("Фото и видео", color = White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(onClick = { showMediaGallery = false }) { Icon(Icons.Default.Close, "Закрыть", tint = Muted) }
+                    }
+                    if (mediaItems.isEmpty()) {
+                        Text("Здесь пока нет фотографий и видео", color = Muted, modifier = Modifier.padding(vertical = 28.dp))
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 510.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            items(mediaItems, key = { it.id }) { media ->
+                                Box(
+                                    Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF263354))
+                                        .clickable {
+                                            showMediaGallery = false
+                                            if (media.type == "photo") selectedPhotoUrl = media.mediaUrl else selectedVideoUrl = media.mediaUrl
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (media.type == "photo") {
+                                        AsyncImage(model = media.mediaUrl, contentDescription = "Фото из переписки", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    } else {
+                                        Icon(Icons.Default.PlayCircleFilled, "Открыть видео", tint = White, modifier = Modifier.size(42.dp))
+                                        Text("ВИДЕО", color = White, fontSize = 9.sp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (selectedVideoUrl != null) {
+        Dialog(onDismissRequest = { selectedVideoUrl = null }) {
+            Surface(color = Panel2, shape = RoundedCornerShape(20.dp), modifier = Modifier.padding(8.dp)) {
+                Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Просмотр видео", color = White, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        IconButton(onClick = { selectedVideoUrl = null }) { Icon(Icons.Default.Close, null, tint = Muted) }
+                    }
+                    VideoCircleMessage(selectedVideoUrl!!)
+                }
+            }
         }
     }
     if (showPeerProfile) PublicProfileDialog(chat.otherUid, chat.name, chat.avatarUrl) { showPeerProfile = false }
