@@ -3,7 +3,7 @@ name: SECRET CHAT Android Build
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "secret-chat-2.0-stage1" ]
   workflow_dispatch:
 
 jobs:
