@@ -714,10 +714,12 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                             doc.getLong("durationMs") ?: 0L,
                             doc.getString("replyToId") ?: "",
                             doc.getString("replyToText") ?: "",
-                            (doc.get("reactions") as? Map<*, *>)?.mapNotNull { (key, value) ->
-                                val emoji = key as? String ?: return@mapNotNull null
-                                emoji to ((value as? List<*>)?.filterIsInstance<String>() ?: emptyList())
-                            }?.toMap() ?: emptyMap()
+                            (doc.get("reactions") as? Map<*, *>)?.entries?.mapNotNull { entry ->
+                                val emoji = entry.key as? String
+                                if (emoji == null) null else emoji to (
+                                    (entry.value as? List<*>)?.filterIsInstance<String>() ?: emptyList<String>()
+                                )
+                            }?.toMap() ?: emptyMap<String, List<String>>()
                         )
                     }.sortedBy { it.createdAt }
                     docs.filter { it.getString("senderId") != currentUid && (it.getLong("readAt") ?: 0L) == 0L }
