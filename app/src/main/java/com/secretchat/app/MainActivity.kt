@@ -604,6 +604,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var uploadingMedia by remember { mutableStateOf(false) }
     var audioPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var playingAudioId by remember { mutableStateOf("") }
+    var showPeerProfile by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val db = remember { FirebaseFirestore.getInstance() }
 
@@ -699,11 +700,16 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF151B35), Bg, Color(0xFF090B16))))) {
         Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(Color(0xFF263B78), Color(0xFF472B70)))).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = White) }
-            ProfileAvatar(chat.name, chat.avatarUrl, 38)
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(chat.name, color = White, fontWeight = FontWeight.SemiBold)
-                Text("Личный диалог", color = Violet, fontSize = 11.sp)
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { showPeerProfile = true }.padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ProfileAvatar(chat.name, chat.avatarUrl, 38)
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(chat.name, color = White, fontWeight = FontWeight.SemiBold)
+                    Text("Открыть профиль", color = Violet, fontSize = 11.sp)
+                }
             }
         }
         if (error.isNotBlank()) Text(error, color = Color.Red, modifier = Modifier.padding(10.dp))
@@ -863,6 +869,52 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             ) { Icon(Icons.Default.Send, null, tint = White) }
         }
     }
+    if (showPeerProfile) {
+        PublicProfileDialog(chat.otherUid, chat.name, chat.avatarUrl) { showPeerProfile = false }
+    }
+}
+
+@Composable
+fun PublicProfileDialog(userId: String, fallbackName: String, fallbackAvatar: String, onDismiss: () -> Unit) {
+    var name by remember(userId) { mutableStateOf(fallbackName) }
+    var username by remember(userId) { mutableStateOf("") }
+    var birthday by remember(userId) { mutableStateOf("") }
+    var description by remember(userId) { mutableStateOf("") }
+    var avatar by remember(userId) { mutableStateOf(fallbackAvatar) }
+    var loading by remember(userId) { mutableStateOf(true) }
+    LaunchedEffect(userId) {
+        FirebaseFirestore.getInstance().collection("users").document(userId).get()
+            .addOnSuccessListener { doc ->
+                name = doc.getString("name") ?: fallbackName
+                username = doc.getString("username") ?: ""
+                birthday = doc.getString("birthday") ?: ""
+                description = doc.getString("description") ?: ""
+                avatar = doc.getString("avatarUrl") ?: fallbackAvatar
+                loading = false
+            }
+            .addOnFailureListener { loading = false }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть", color = Violet) } },
+        containerColor = Panel2,
+        title = { Text("Профиль", color = White) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                ProfileAvatar(name, avatar, 82)
+                Spacer(Modifier.height(10.dp))
+                Text(name, color = White, fontWeight = FontWeight.Bold, fontSize = 21.sp)
+                Text("@\${username.ifBlank { "username" }}", color = Violet)
+                Spacer(Modifier.height(12.dp))
+                if (loading) CircularProgressIndicator(color = Violet)
+                else {
+                    if (birthday.isNotBlank()) Text("День рождения: $birthday", color = Muted, fontSize = 13.sp)
+                    if (description.isNotBlank()) Text(description, color = White, modifier = Modifier.padding(top = 10.dp))
+                    if (birthday.isBlank() && description.isBlank()) Text("Пользователь пока ничего не указал.", color = Muted)
+                }
+            }
+        }
+    )
 }
 
 @Composable
@@ -874,6 +926,7 @@ fun ProfilePage(userName: String, onLogout: () -> Unit) {
     var displayName by remember { mutableStateOf(userName) }
     var username by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
+    var birthday by remember { mutableStateOf("") }
     var avatarUrl by remember { mutableStateOf("") }
     var uploading by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -885,6 +938,7 @@ fun ProfilePage(userName: String, onLogout: () -> Unit) {
                 displayName = doc.getString("name") ?: displayName
                 username = doc.getString("username") ?: ""
                 description = doc.getString("description") ?: ""
+                birthday = doc.getString("birthday") ?: ""
                 avatarUrl = doc.getString("avatarUrl") ?: ""
             }
             .addOnFailureListener { status = it.localizedMessage ?: "Не удалось загрузить профиль" }
@@ -930,6 +984,15 @@ fun ProfilePage(userName: String, onLogout: () -> Unit) {
                 OutlinedTextField(value = description, onValueChange = { if (it.length <= 160) description = it }, modifier = Modifier.fillMaxWidth(), label = { Text("О себе") }, minLines = 2, maxLines = 4,
                     supportingText = { Text("${description.length}/160", color = Muted) },
                     colors = OutlinedTextFieldDefaults.colors(focusedTextColor = White, unfocusedTextColor = White, focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF303750)))
+                OutlinedTextField(
+                    value = birthday,
+                    onValueChange = { birthday = it.filter { ch -> ch.isDigit() || ch == '.' }.take(10) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Дата рождения (ДД.ММ.ГГГГ)") },
+                    supportingText = { Text("Например: 24.08.2005", color = Muted) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = White, unfocusedTextColor = White, focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF303750))
+                )
                 OutlinedButton(onClick = { imagePicker.launch("image/*") }, enabled = !uploading, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(8.dp)); Text(if (uploading) "Загружаем фото..." else "Изменить фотографию")
                 }
@@ -947,7 +1010,7 @@ fun ProfilePage(userName: String, onLogout: () -> Unit) {
                                 saving = false
                                 status = "Этот username уже занят"
                             } else {
-                                val updates = mapOf("name" to cleanName, "username" to cleanUsername, "usernameLower" to cleanUsername, "description" to description.trim())
+                                val updates = mapOf("name" to cleanName, "username" to cleanUsername, "usernameLower" to cleanUsername, "description" to description.trim(), "birthday" to birthday.trim())
                                 db.collection("users").document(uid).update(updates)
                                     .addOnSuccessListener { displayName = cleanName; username = cleanUsername; saving = false; status = "Профиль сохранён!" }
                                     .addOnFailureListener { saving = false; status = it.localizedMessage ?: "Не удалось сохранить профиль" }
