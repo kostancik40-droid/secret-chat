@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -153,7 +154,8 @@ data class ChatItem(
     val lastMessage: String,
     val avatarUrl: String,
     val updatedAt: Long,
-    val pinned: Boolean = false
+    val pinned: Boolean = false,
+    val unreadCount: Int = 0
 )
 
 data class ChatMessage(
@@ -423,6 +425,8 @@ fun MainShell(
 fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
     val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
     var chats by remember { mutableStateOf<List<ChatItem>>(emptyList()) }
+    var unreadCounts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    val unreadListeners = remember { mutableMapOf<String, ListenerRegistration>() }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
 
@@ -433,6 +437,26 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
                 if (exception != null) { error = exception.localizedMessage ?: "Ошибка загрузки"; loading = false }
                 else {
                     val docs = snapshot?.documents.orEmpty()
+                    val visibleChatIds = docs.filter { doc ->
+                        val hiddenFor = doc.get("hiddenFor") as? List<*> ?: emptyList<Any>()
+                        !hiddenFor.contains(uid)
+                    }.map { it.id }.toSet()
+                    (unreadListeners.keys - visibleChatIds).forEach { id -> unreadListeners.remove(id)?.remove() }
+                    visibleChatIds.forEach { chatId ->
+                        if (unreadListeners[chatId] == null) {
+                            unreadListeners[chatId] = FirebaseFirestore.getInstance().collection("chats")
+                                .document(chatId).collection("messages")
+                                .addSnapshotListener { messageSnapshot, messageError ->
+                                    if (messageError == null && messageSnapshot != null) {
+                                        val count = messageSnapshot.documents.count { message ->
+                                            message.getString("senderId") != uid && (message.getLong("readAt") ?: 0L) == 0L
+                                        }
+                                        unreadCounts = unreadCounts + (chatId to count)
+                                        chats = chats.map { item -> if (item.id == chatId) item.copy(unreadCount = count) else item }
+                                    }
+                                }
+                        }
+                    }
                     chats = docs.mapNotNull { doc ->
                         val members = doc.get("members") as? List<*> ?: return@mapNotNull null
                         val other = members.filterIsInstance<String>().firstOrNull { it != uid } ?: return@mapNotNull null
@@ -447,13 +471,18 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
                             "", doc.getString("lastMessage") ?: "Начните общение",
                             avatars?.get(other) as? String ?: "",
                             doc.getLong("updatedAt") ?: 0L,
-                            pinnedBy.contains(uid)
+                            pinnedBy.contains(uid),
+                            unreadCounts[doc.id] ?: 0
                         )
                     }.sortedWith(compareByDescending<ChatItem> { it.pinned }.thenByDescending { it.updatedAt })
                     loading = false
                 }
             }
-        onDispose { registration.remove() }
+        onDispose {
+            registration.remove()
+            unreadListeners.values.forEach { it.remove() }
+            unreadListeners.clear()
+        }
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
@@ -501,6 +530,12 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
                             Text(chat.name, color = White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Spacer(Modifier.height(4.dp))
                             Text(chat.lastMessage, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                        }
+                        if (chat.unreadCount > 0) {
+                            Surface(color = Color(0xFFFF5577), shape = CircleShape, modifier = Modifier.padding(end = 7.dp)) {
+                                Text(if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(), color = White,
+                                    fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
+                            }
                         }
                         if (chat.pinned) Icon(Icons.Default.PushPin, "Закреплён", tint = Violet, modifier = Modifier.size(16.dp))
                         Icon(Icons.Default.ChevronRight, null, tint = Violet)
@@ -626,6 +661,7 @@ fun SearchPage(onOpenChat: (ChatItem) -> Unit) {
 @Composable
 fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    val messageListState = rememberLazyListState()
     var draft by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var recording by remember { mutableStateOf(false) }
@@ -681,6 +717,12 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             }
         }
         onDispose { registration.remove() }
+    }
+    LaunchedEffect(messages.lastOrNull()?.id) {
+        val newest = messages.lastOrNull()
+        if (newest != null && newest.senderId == currentUid) {
+            messageListState.animateScrollToItem(messages.lastIndex)
+        }
     }
     LaunchedEffect(playingAudioId) {
         while (playingAudioId.isNotBlank()) {
@@ -822,7 +864,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
         }
         if (error.isNotBlank()) Text(error, color = Color.Red, modifier = Modifier.padding(10.dp))
         LazyColumn(
-            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
+            state = messageListState,
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
             reverseLayout = false,
             contentPadding = PaddingValues(vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1033,9 +1076,14 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                             .addOnSuccessListener { doc ->
                                 doc.update("delivered", true)
                                 chatRef.update("lastMessage", text, "updatedAt", now)
-                                draft = ""; replyTarget = null; chatRef.update("typing.$currentUid", false)
                             }
-                            .addOnFailureListener { error = it.localizedMessage ?: "Не удалось отправить" }
+                            .addOnFailureListener {
+                                if (draft.isBlank()) draft = text
+                                error = it.localizedMessage ?: "Не удалось отправить"
+                            }
+                        draft = ""
+                        replyTarget = null
+                        chatRef.update("typing.$currentUid", false)
                     }
                 },
                 modifier = Modifier.size(48.dp).clip(CircleShape).background(Neon)
