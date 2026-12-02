@@ -13,6 +13,8 @@ import android.os.Looper
 import java.io.File
 import android.content.Context
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.provider.MediaStore
 import java.net.HttpURLConnection
 import java.net.URL
@@ -55,6 +57,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.Image
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -709,6 +713,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var playingAudioId by remember { mutableStateOf("") }
     var audioProgress by remember { mutableStateOf(0f) }
     var showStickers by remember { mutableStateOf(false) }
+    var customStickers by remember { mutableStateOf<List<String>>(emptyList()) }
+    var stickerCropUri by remember { mutableStateOf<Uri?>(null) }
     var showPeerProfile by remember { mutableStateOf(false) }
     var selectedPhotoUrl by remember { mutableStateOf<String?>(null) }
     var selectedMessage by remember { mutableStateOf<ChatMessage?>(null) }
@@ -745,6 +751,14 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             }
         }
         onDispose { registration.remove(); chatRef.update("typing.$currentUid", false) }
+    }
+    DisposableEffect(currentUid) {
+        val registration = db.collection("users").document(currentUid).collection("stickers")
+            .addSnapshotListener { snapshot, exception ->
+                if (exception == null) customStickers = snapshot?.documents.orEmpty()
+                    .mapNotNull { it.getString("url") }.filter { it.isNotBlank() }
+            }
+        onDispose { registration.remove() }
     }
     DisposableEffect(chat.otherUid) {
         val registration = db.collection("users").document(chat.otherUid).addSnapshotListener { snap, exception ->
@@ -850,6 +864,9 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                 } else error = failure ?: "Ошибка загрузки файла"
             }
         }
+    }
+    val stickerPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) stickerCropUri = uri
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) sendMedia(uri, "photo")
@@ -1030,6 +1047,26 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             }
             IconButton(onClick = { replyTarget = null }) { Icon(Icons.Default.Close, null, tint = Muted) }
         }
+        if (stickerCropUri != null) {
+            CropStickerDialog(
+                uri = stickerCropUri!!,
+                onCancel = { stickerCropUri = null },
+                onSave = { croppedUri ->
+                    stickerCropUri = null
+                    uploadingMedia = true
+                    error = "Сохраняем стикер..."
+                    uploadChatMedia(context, croppedUri, currentUid, "sticker") { url, failure ->
+                        uploadingMedia = false
+                        if (url != null) {
+                            db.collection("users").document(currentUid).collection("stickers").add(
+                                hashMapOf("url" to url, "createdAt" to FieldValue.serverTimestamp())
+                            ).addOnSuccessListener { error = "Стикер добавлен!" }
+                                .addOnFailureListener { error = it.localizedMessage ?: "Не удалось сохранить стикер" }
+                        } else error = failure ?: "Не удалось загрузить стикер"
+                    }
+                }
+            )
+        }
         if (showStickers) {
             StickerPicker(
                 onSelect = { stickerUrl ->
@@ -1046,7 +1083,9 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                     }.addOnFailureListener { error = it.localizedMessage ?: "Не удалось отправить стикер" }
                     showStickers = false
                 },
-                onClose = { showStickers = false }
+                onClose = { showStickers = false },
+                customStickers = customStickers,
+                onAdd = { stickerPhotoPicker.launch("image/*") }
             )
         }
         Row(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1265,26 +1304,115 @@ private fun formatVoiceDuration(durationMs: Long): String {
     return "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
+
 @Composable
-fun StickerPicker(onSelect: (String) -> Unit, onClose: () -> Unit) {
+fun CropStickerDialog(uri: Uri, onCancel: () -> Unit, onSave: (Uri) -> Unit) {
+    val context = LocalContext.current
+    var source by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    var zoom by remember { mutableStateOf(1f) }
+    var offsetX by remember { mutableStateOf(0f) }
+    var offsetY by remember { mutableStateOf(0f) }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(uri) {
+        source = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+        }
+        loading = false
+    }
+    val preview = remember(source, zoom, offsetX, offsetY) {
+        source?.let { bitmap ->
+            val size = (minOf(bitmap.width, bitmap.height) / zoom).toInt().coerceAtLeast(1)
+            val left = (((bitmap.width - size) / 2f) * (offsetX + 1f)).toInt().coerceIn(0, bitmap.width - size)
+            val top = (((bitmap.height - size) / 2f) * (offsetY + 1f)).toInt().coerceIn(0, bitmap.height - size)
+            Bitmap.createBitmap(bitmap, left, top, size, size)
+        }
+    }
+    Dialog(onDismissRequest = onCancel) {
+        Column(
+            Modifier.fillMaxWidth().background(Panel2, RoundedCornerShape(22.dp)).padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("СОЗДАТЬ СТИКЕР", color = White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Spacer(Modifier.height(14.dp))
+            if (loading) {
+                Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Violet)
+                }
+            } else if (preview != null) {
+                Image(
+                    bitmap = preview.asImageBitmap(),
+                    contentDescription = "Предпросмотр обрезки стикера",
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)),
+                    contentScale = ContentScale.Fit
+                )
+                Spacer(Modifier.height(10.dp))
+                Text("Масштаб", color = Muted, fontSize = 12.sp)
+                Slider(value = zoom, onValueChange = { zoom = it }, valueRange = 1f..3f)
+                Text("По горизонтали", color = Muted, fontSize = 12.sp)
+                Slider(value = offsetX, onValueChange = { offsetX = it }, valueRange = -1f..1f)
+                Text("По вертикали", color = Muted, fontSize = 12.sp)
+                Slider(value = offsetY, onValueChange = { offsetY = it }, valueRange = -1f..1f)
+            } else {
+                Text("Не удалось открыть изображение", color = Color(0xFFFF8297))
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) { Text("Отмена") }
+                Button(
+                    onClick = {
+                        val bitmap = preview
+                        if (bitmap != null) {
+                            val file = File(context.cacheDir, "sticker_${System.currentTimeMillis()}.jpg")
+                            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                            onSave(Uri.fromFile(file))
+                        }
+                    },
+                    enabled = preview != null && !loading,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Violet)
+                ) { Text("Сохранить") }
+            }
+        }
+    }
+}
+
+@Composable
+fun StickerPicker(
+    onSelect: (String) -> Unit,
+    onClose: () -> Unit,
+    customStickers: List<String> = emptyList(),
+    onAdd: () -> Unit = {}
+) {
     val stickers = listOf("1f602","1f970","1f525","1f44d","1f389","1f62e","1f622","1f60e","1f618","1f4af","1f917","1f92f")
     Column(Modifier.fillMaxWidth().background(Panel2, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("СТИКЕРЫ", color = Violet, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             TextButton(onClick = onClose) { Text("Закрыть", color = Muted) }
         }
+        Text("МОИ СТИКЕРЫ", color = White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
             columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(4),
             modifier = Modifier.height(170.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            items(customStickers) { url ->
+                Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.size(64.dp).clickable { onSelect(url) }) {
+                    AsyncImage(model = url, contentDescription = "Мой стикер", modifier = Modifier.padding(5.dp))
+                }
+            }
             items(stickers) { code ->
                 val url = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/72x72/$code.png"
                 Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.size(64.dp).clickable { onSelect(url) }) {
                     AsyncImage(model = url, contentDescription = "Стикер", modifier = Modifier.padding(8.dp))
                 }
             }
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = onAdd, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            Icon(Icons.Default.Add, null, tint = Violet)
+            Spacer(Modifier.width(8.dp))
+            Text("Добавить свой стикер", color = White)
         }
     }
 }
@@ -1418,6 +1546,7 @@ private fun uploadChatMedia(
             val mime = context.contentResolver.getType(uri) ?: when (mediaType) {
                 "video" -> "video/mp4"
                 "photo" -> "image/jpeg"
+                "sticker" -> "image/jpeg"
                 else -> "audio/mp4"
             }
             val ext = when {
