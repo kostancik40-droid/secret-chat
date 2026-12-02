@@ -26,7 +26,7 @@ service cloud.firestore {
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 5000
-          && request.resource.data.type in ['text', 'voice', 'video'];
+          && request.resource.data.type in ['text', 'voice', 'audio', 'photo', 'sticker', 'video'];
         // Участник чата может менять только реакции сообщения.
         // Автор может редактировать только собственные текстовые сообщения.
         // Отдельно разрешены служебные отметки доставки и прочтения.
@@ -50,12 +50,6 @@ service cloud.firestore {
             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinnedBy'])
             && request.resource.data.pinnedBy is list
             && request.resource.data.pinnedBy.size() <= 2
-            && request.auth.uid in request.resource.data.pinnedBy
-              || (
-                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinnedBy'])
-                && request.resource.data.pinnedBy is list
-                && !(request.auth.uid in request.resource.data.pinnedBy)
-              )
           )
           ||
           (
