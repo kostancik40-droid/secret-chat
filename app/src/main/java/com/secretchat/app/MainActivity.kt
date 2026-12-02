@@ -604,9 +604,22 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var uploadingMedia by remember { mutableStateOf(false) }
     var audioPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var playingAudioId by remember { mutableStateOf("") }
+    var audioProgress by remember { mutableStateOf(0f) }
+    var showStickers by remember { mutableStateOf(false) }
     var showPeerProfile by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val db = remember { FirebaseFirestore.getInstance() }
+
+    LaunchedEffect(playingAudioId) {
+        while (playingAudioId.isNotBlank()) {
+            val player = audioPlayer
+            if (player != null && player.duration > 0L) {
+                audioProgress = (player.currentPosition.toFloat() / player.duration.toFloat()).coerceIn(0f, 1f)
+            }
+            kotlinx.coroutines.delay(120)
+        }
+        audioProgress = 0f
+    }
 
     DisposableEffect(chat.id) {
         val registration = db.collection("chats").document(chat.id).collection("messages")
@@ -785,8 +798,23 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                                 }
                             }) {
                                 Icon(if (playingAudioId == message.id) Icons.Default.Stop else Icons.Default.PlayArrow, null, tint = White)
-                                Column {
-                                    Text(if (playingAudioId == message.id) "Слушаем голосовое" else "Голосовое сообщение", color = White, fontSize = 13.sp)
+                                Column(Modifier.width(180.dp)) {
+                                    Text(if (playingAudioId == message.id) "Слушаем" else "Голосовое", color = White, fontSize = 12.sp)
+                                    Canvas(Modifier.fillMaxWidth().height(25.dp)) {
+                                        val heights = listOf(0.35f,0.65f,0.9f,0.48f,0.72f,1f,0.55f,0.82f,0.42f,0.68f,0.95f,0.5f,0.78f,0.38f,0.62f,0.88f,0.46f,0.72f,0.98f,0.52f)
+                                        val gap = size.width / (heights.size * 1.7f)
+                                        heights.forEachIndexed { index, h ->
+                                            val x = index * gap * 1.7f + gap / 2f
+                                            val barHeight = size.height * h
+                                            drawLine(
+                                                color = if (playingAudioId == message.id && index.toFloat() / heights.size <= audioProgress) Blue else Color(0xFF9B91C7),
+                                                start = Offset(x, (size.height - barHeight) / 2f),
+                                                end = Offset(x, (size.height + barHeight) / 2f),
+                                                strokeWidth = gap,
+                                                cap = androidx.compose.ui.graphics.StrokeCap.Round
+                                            )
+                                        }
+                                    }
                                     Text(formatVoiceDuration(message.durationMs), color = Muted, fontSize = 10.sp)
                                 }
                             }
@@ -820,7 +848,27 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             }
         }
         if (error.isNotBlank()) Text(error, color = if (error.contains("Отправляем") || error.contains("запись")) Violet else Color(0xFFFF8297), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+        if (showStickers) {
+            StickerPicker(
+                onSelect = { stickerUrl ->
+                    val now = System.currentTimeMillis()
+                    val chatRef = db.collection("chats").document(chat.id)
+                    chatRef.collection("messages").add(hashMapOf(
+                        "senderId" to currentUid, "text" to "Стикер", "type" to "sticker",
+                        "mediaUrl" to stickerUrl, "createdAt" to FieldValue.serverTimestamp(),
+                        "createdAtLocal" to now, "delivered" to true, "readAt" to 0L
+                    )).addOnSuccessListener {
+                        chatRef.update("lastMessage", "Стикер", "updatedAt", now)
+                    }.addOnFailureListener { error = it.localizedMessage ?: "Не удалось отправить стикер" }
+                    showStickers = false
+                },
+                onClose = { showStickers = false }
+            )
+        }
         Row(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { showStickers = !showStickers }, enabled = !uploadingMedia && !recording) {
+                Icon(Icons.Default.EmojiEmotions, "Стикеры", tint = if (showStickers) Blue else Violet)
+            }
             IconButton(onClick = { photoPicker.launch("image/*") }, enabled = !uploadingMedia && !recording) {
                 Icon(Icons.Default.AttachFile, "Прикрепить фотографию", tint = Violet)
             }
@@ -940,6 +988,30 @@ fun PublicProfileDialog(userId: String, fallbackName: String, fallbackAvatar: St
 private fun formatVoiceDuration(durationMs: Long): String {
     val seconds = (durationMs.coerceAtLeast(0L) / 1000L).toInt()
     return "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
+@Composable
+fun StickerPicker(onSelect: (String) -> Unit, onClose: () -> Unit) {
+    val stickers = listOf("1f602","1f970","1f525","1f44d","1f389","1f62e","1f622","1f60e","1f618","1f4af","1f917","1f92f")
+    Column(Modifier.fillMaxWidth().background(Panel2, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("СТИКЕРЫ", color = Violet, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onClose) { Text("Закрыть", color = Muted) }
+        }
+        androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+            columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(4),
+            modifier = Modifier.height(170.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(stickers) { code ->
+                val url = "https://cdn.jsdelivr.net/gh/jdecked/twemoji@latest/assets/72x72/$code.png"
+                Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.size(64.dp).clickable { onSelect(url) }) {
+                    AsyncImage(model = url, contentDescription = "Стикер", modifier = Modifier.padding(8.dp))
+                }
+            }
+        }
+    }
 }
 
 fun ProfilePage(userName: String, onLogout: () -> Unit) {
