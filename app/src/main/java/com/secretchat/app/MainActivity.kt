@@ -622,6 +622,7 @@ fun SearchPage(onOpenChat: (ChatItem) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
@@ -1066,6 +1067,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     if (selectedPhotoUrl != null) FullScreenPhotoDialog(selectedPhotoUrl!!) { selectedPhotoUrl = null }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FullScreenPhotoDialog(url: String, onDismiss: () -> Unit) {
     var scale by remember(url) { mutableFloatStateOf(1f) }
