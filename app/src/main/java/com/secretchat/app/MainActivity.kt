@@ -1127,8 +1127,6 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                         replyTarget = null
                         error = ""
                         chatRef.update("typing.$currentUid", false)
-                        messageListState.animateScrollToItem(messages.lastIndex)
-
                         val messageData = hashMapOf(
                             "senderId" to currentUid, "text" to text, "type" to "text",
                             "createdAt" to FieldValue.serverTimestamp(), "createdAtLocal" to now,
