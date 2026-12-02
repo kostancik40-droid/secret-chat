@@ -34,6 +34,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -65,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.media3.ui.PlayerView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -92,10 +96,26 @@ private val White = Color(0xFFF4F6FF)
 private val Neon = Brush.linearGradient(listOf(Blue, Violet))
 
 class MainActivity : ComponentActivity() {
+    private val presenceHandler = Handler(Looper.getMainLooper())
+    private val presenceHeartbeat = object : Runnable {
+        override fun run() { updateMyPresence(true); presenceHandler.postDelayed(this, 45_000L) }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val configured = initializeFirebase()
         setContent { SecretChatApp(configured) }
+    }
+    override fun onStart() {
+        super.onStart(); presenceHandler.removeCallbacks(presenceHeartbeat)
+        updateMyPresence(true); presenceHandler.postDelayed(presenceHeartbeat, 45_000L)
+    }
+    override fun onStop() {
+        presenceHandler.removeCallbacks(presenceHeartbeat); updateMyPresence(false); super.onStop()
+    }
+    private fun updateMyPresence(online: Boolean) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        FirebaseFirestore.getInstance().collection("users").document(uid)
+            .set(mapOf("isOnline" to online, "lastSeen" to System.currentTimeMillis()), com.google.firebase.firestore.SetOptions.merge())
     }
 
     private fun initializeFirebase(): Boolean {
@@ -142,7 +162,10 @@ data class ChatMessage(
     val mediaUrl: String = "",
     val readAt: Long = 0L,
     val delivered: Boolean = false,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val replyToId: String = "",
+    val replyToText: String = "",
+    val reactions: Map<String, List<String>> = emptyMap()
 )
 
 @Composable
@@ -610,9 +633,51 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
     var audioProgress by remember { mutableStateOf(0f) }
     var showStickers by remember { mutableStateOf(false) }
     var showPeerProfile by remember { mutableStateOf(false) }
+    var selectedPhotoUrl by remember { mutableStateOf<String?>(null) }
+    var selectedMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var replyTarget by remember { mutableStateOf<ChatMessage?>(null) }
+    var peerTyping by remember { mutableStateOf(false) }
+    var peerOnline by remember { mutableStateOf(false) }
+    var showThemePicker by remember { mutableStateOf(false) }
+    var chatTheme by remember { mutableStateOf("blue") }
     val context = LocalContext.current
     val db = remember { FirebaseFirestore.getInstance() }
 
+    val chatRef = remember(chat.id) { db.collection("chats").document(chat.id) }
+    val myBubbleColor = when (chatTheme) {
+        "violet" -> Color(0xFF553A83); "rose" -> Color(0xFF743B59); "emerald" -> Color(0xFF245B50)
+        else -> Color(0xFF273B70)
+    }
+    val headerColors = when (chatTheme) {
+        "violet" -> listOf(Color(0xFF513477), Color(0xFF30234F))
+        "rose" -> listOf(Color(0xFF743B59), Color(0xFF42243B))
+        "emerald" -> listOf(Color(0xFF245B50), Color(0xFF173B39))
+        else -> listOf(Color(0xFF263B78), Color(0xFF472B70))
+    }
+    LaunchedEffect(draft) {
+        if (draft.isNotBlank()) { kotlinx.coroutines.delay(450); chatRef.update("typing.$currentUid", true) }
+        else chatRef.update("typing.$currentUid", false)
+    }
+    DisposableEffect(chat.id, currentUid) {
+        val registration = chatRef.addSnapshotListener { snap, exception ->
+            if (exception == null && snap != null) {
+                val typing = snap.get("typing") as? Map<*, *> ?: emptyMap<Any, Any>()
+                peerTyping = typing[chat.otherUid] == true
+                val themes = snap.get("themeByUser") as? Map<*, *> ?: emptyMap<Any, Any>()
+                chatTheme = themes[currentUid] as? String ?: "blue"
+            }
+        }
+        onDispose { registration.remove(); chatRef.update("typing.$currentUid", false) }
+    }
+    DisposableEffect(chat.otherUid) {
+        val registration = db.collection("users").document(chat.otherUid).addSnapshotListener { snap, exception ->
+            if (exception == null && snap != null) {
+                val lastSeen = snap.getLong("lastSeen") ?: 0L
+                peerOnline = snap.getBoolean("isOnline") == true && System.currentTimeMillis() - lastSeen < 120_000L
+            }
+        }
+        onDispose { registration.remove() }
+    }
     LaunchedEffect(playingAudioId) {
         while (playingAudioId.isNotBlank()) {
             val player = audioPlayer
@@ -642,7 +707,13 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                             doc.getString("mediaUrl") ?: "",
                             doc.getLong("readAt") ?: 0L,
                             doc.getBoolean("delivered") ?: false,
-                            doc.getLong("durationMs") ?: 0L
+                            doc.getLong("durationMs") ?: 0L,
+                            doc.getString("replyToId") ?: "",
+                            doc.getString("replyToText") ?: "",
+                            (doc.get("reactions") as? Map<*, *>)?.mapNotNull { (key, value) ->
+                                val emoji = key as? String ?: return@mapNotNull null
+                                emoji to ((value as? List<*>)?.filterIsInstance<String>() ?: emptyList())
+                            }?.toMap() ?: emptyMap()
                         )
                     }.sortedBy { it.createdAt }
                     docs.filter { it.getString("senderId") != currentUid && (it.getLong("readAt") ?: 0L) == 0L }
@@ -724,7 +795,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
         } else error = "Разреши доступ к микрофону для записи голосовых"
     }
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF151B35), Bg, Color(0xFF090B16))))) {
-        Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(Color(0xFF263B78), Color(0xFF472B70)))).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(headerColors)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = White) }
             Row(
                 Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { showPeerProfile = true }.padding(vertical = 3.dp),
@@ -734,9 +805,11 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(chat.name, color = White, fontWeight = FontWeight.SemiBold)
-                    Text("Открыть профиль", color = Violet, fontSize = 11.sp)
+                    Text(when { peerTyping -> "Печатает…"; peerOnline -> "В сети"; else -> "Открыть профиль" },
+                        color = if (peerTyping) Color(0xFF69E6B1) else Violet, fontSize = 11.sp)
                 }
             }
+            IconButton(onClick = { showThemePicker = true }) { Icon(Icons.Default.Palette, "Оформление чата", tint = White) }
         }
         if (error.isNotBlank()) Text(error, color = Color.Red, modifier = Modifier.padding(10.dp))
         LazyColumn(
@@ -750,8 +823,12 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                     Column(
                         Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(17.dp))
-                            .background(if (mine) Color(0xFF273B70) else Panel2).padding(horizontal = 14.dp, vertical = 10.dp)
+                            .background(if (mine) myBubbleColor else Panel2)
+                            .combinedClickable(onClick = {}, onLongClick = { selectedMessage = message })
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
+                        if (message.replyToText.isNotBlank()) Text("↪ ${message.replyToText}", color = Color(0xFFC6B7FF), fontSize = 11.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp))
                         when (message.type) {
                             "audio" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable {
                                 if (playingAudioId == message.id) {
@@ -832,11 +909,17 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                                 contentDescription = "Фотография",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier.width(230.dp).heightIn(min = 150.dp, max = 300.dp)
-                                    .clip(RoundedCornerShape(14.dp)),
+                                    .clip(RoundedCornerShape(14.dp)).clickable { selectedPhotoUrl = message.mediaUrl },
                                 onError = { error = "Не удалось загрузить фото. Проверь доступ к хранилищу." }
                             )
                             "video" -> VideoCircleMessage(message.mediaUrl)
                             else -> Text(message.text, color = White, fontSize = 14.sp)
+                        }
+                        val visibleReactions = message.reactions.filterValues { it.isNotEmpty() }
+                        if (visibleReactions.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            visibleReactions.forEach { (emoji, users) -> Surface(color = Color(0x553F72FF), shape = RoundedCornerShape(12.dp)) {
+                                Text("$emoji ${users.size}", color = White, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                            } }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.End).padding(top = 4.dp)) {
                             Text(formatTime(message.createdAt), color = Muted, fontSize = 9.sp)
@@ -851,6 +934,13 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             }
         }
         if (error.isNotBlank()) Text(error, color = if (error.contains("Отправляем") || error.contains("запись")) Violet else Color(0xFFFF8297), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+        if (replyTarget != null) Row(Modifier.fillMaxWidth().background(Panel2).padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("ОТВЕТ НА СООБЩЕНИЕ", color = Violet, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text(replyTarget?.text?.ifBlank { "Медиафайл" } ?: "", color = White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = { replyTarget = null }) { Icon(Icons.Default.Close, null, tint = Muted) }
+        }
         if (showStickers) {
             StickerPicker(
                 onSelect = { stickerUrl ->
@@ -859,9 +949,11 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                     chatRef.collection("messages").add(hashMapOf(
                         "senderId" to currentUid, "text" to "Стикер", "type" to "sticker",
                         "mediaUrl" to stickerUrl, "createdAt" to FieldValue.serverTimestamp(),
-                        "createdAtLocal" to now, "delivered" to true, "readAt" to 0L
+                        "createdAtLocal" to now, "delivered" to true, "readAt" to 0L,
+                        "replyToId" to (replyTarget?.id ?: ""), "replyToText" to (replyTarget?.text?.take(90) ?: "")
                     )).addOnSuccessListener {
                         chatRef.update("lastMessage", "Стикер", "updatedAt", now)
+                        replyTarget = null
                     }.addOnFailureListener { error = it.localizedMessage ?: "Не удалось отправить стикер" }
                     showStickers = false
                 },
@@ -925,12 +1017,14 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                     if (text.isNotEmpty()) {
                         val now = System.currentTimeMillis()
                         val chatRef = db.collection("chats").document(chat.id)
-                        val messageData = hashMapOf("senderId" to currentUid, "text" to text, "type" to "text", "createdAt" to FieldValue.serverTimestamp(), "createdAtLocal" to now, "delivered" to false, "readAt" to 0L)
+                        val messageData = hashMapOf("senderId" to currentUid, "text" to text, "type" to "text",
+                            "createdAt" to FieldValue.serverTimestamp(), "createdAtLocal" to now, "delivered" to false, "readAt" to 0L,
+                            "replyToId" to (replyTarget?.id ?: ""), "replyToText" to (replyTarget?.text?.take(90) ?: ""))
                         chatRef.collection("messages").add(messageData)
                             .addOnSuccessListener { doc ->
                                 doc.update("delivered", true)
                                 chatRef.update("lastMessage", text, "updatedAt", now)
-                                draft = ""
+                                draft = ""; replyTarget = null; chatRef.update("typing.$currentUid", false)
                             }
                             .addOnFailureListener { error = it.localizedMessage ?: "Не удалось отправить" }
                     }
@@ -939,9 +1033,32 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             ) { Icon(Icons.Default.Send, null, tint = White) }
         }
     }
-    if (showPeerProfile) {
-        PublicProfileDialog(chat.otherUid, chat.name, chat.avatarUrl) { showPeerProfile = false }
+    if (showPeerProfile) PublicProfileDialog(chat.otherUid, chat.name, chat.avatarUrl) { showPeerProfile = false }
+    if (showThemePicker) AlertDialog(onDismissRequest = { showThemePicker = false }, containerColor = Panel2,
+        title = { Text("Оформление чата", color = White) }, text = { Column {
+            listOf("blue" to "Сине-фиолетовый", "violet" to "Фиолетовый", "rose" to "Розовый", "emerald" to "Изумрудный").forEach { (value, label) ->
+                TextButton(onClick = { chatTheme = value; chatRef.update("themeByUser.$currentUid", value); showThemePicker = false }, modifier = Modifier.fillMaxWidth()) {
+                    Text(label, color = if (chatTheme == value) Violet else White)
+                }
+            }
+        } }, confirmButton = { TextButton(onClick = { showThemePicker = false }) { Text("Закрыть", color = Muted) } })
+    if (selectedMessage != null) {
+        val target = selectedMessage!!
+        AlertDialog(onDismissRequest = { selectedMessage = null }, containerColor = Panel2,
+            title = { Text("Действия с сообщением", color = White) }, text = { Column {
+                Text("Поставить реакцию", color = Muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    listOf("❤️", "😂", "🔥", "👍", "😮", "😢").forEach { emoji -> TextButton(onClick = {
+                        val users = target.reactions[emoji].orEmpty()
+                        val op = if (currentUid in users) FieldValue.arrayRemove(currentUid) else FieldValue.arrayUnion(currentUid)
+                        db.collection("chats").document(chat.id).collection("messages").document(target.id).update("reactions.$emoji", op)
+                        selectedMessage = null
+                    }) { Text(emoji, fontSize = 20.sp) } }
+                }
+            } }, confirmButton = { TextButton(onClick = { replyTarget = target; selectedMessage = null }) { Text("Ответить", color = Violet) } },
+            dismissButton = { TextButton(onClick = { selectedMessage = null }) { Text("Закрыть", color = Muted) } })
     }
+    if (selectedPhotoUrl != null) FullScreenPhotoDialog(selectedPhotoUrl!!) { selectedPhotoUrl = null }
 }
 
 @Composable
