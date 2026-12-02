@@ -1222,9 +1222,28 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                 Text("Поставить реакцию", color = Muted, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     listOf("❤️", "😂", "🔥", "👍", "😮", "😢").forEach { emoji -> TextButton(onClick = {
-                        val users = target.reactions[emoji].orEmpty()
-                        val op = if (currentUid in users) FieldValue.arrayRemove(currentUid) else FieldValue.arrayUnion(currentUid)
-                        db.collection("chats").document(chat.id).collection("messages").document(target.id).update("reactions.$emoji", op)
+                        val messageRef = db.collection("chats").document(chat.id)
+                            .collection("messages").document(target.id)
+                        // Читаем актуальные реакции внутри транзакции, чтобы не перезаписывать
+                        // изменения из устаревшего target.reactions и не терять реакцию.
+                        db.runTransaction { transaction ->
+                            val snapshot = transaction.get(messageRef)
+                            val stored = snapshot.get("reactions") as? Map<*, *> ?: emptyMap<Any, Any>()
+                            val updated = mutableMapOf<String, Any>()
+                            stored.forEach { (key, value) ->
+                                if (key is String) {
+                                    val members = (value as? List<*>)?.filterIsInstance<String>().orEmpty()
+                                    if (members.isNotEmpty()) updated[key] = members
+                                }
+                            }
+                            val members = (updated[emoji] as? List<*>)?.filterIsInstance<String>().orEmpty().toMutableList()
+                            if (currentUid in members) members.remove(currentUid) else members.add(currentUid)
+                            if (members.isEmpty()) updated.remove(emoji) else updated[emoji] = members
+                            transaction.update(messageRef, "reactions", updated)
+                            null
+                        }.addOnFailureListener { exception ->
+                            error = "Не удалось сохранить реакцию: ${exception.localizedMessage ?: "ошибка базы данных"}"
+                        }
                         selectedMessage = null
                     }) { Text(emoji, fontSize = 20.sp) } }
                 }
