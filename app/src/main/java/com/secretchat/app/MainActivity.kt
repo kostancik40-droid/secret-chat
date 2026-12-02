@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.Manifest
 import android.media.MediaRecorder
 import android.media.MediaPlayer
+import android.media.MediaMetadataRetriever
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -32,6 +33,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -125,7 +127,8 @@ data class ChatItem(
     val username: String,
     val lastMessage: String,
     val avatarUrl: String,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val pinned: Boolean = false
 )
 
 data class ChatMessage(
@@ -136,7 +139,8 @@ data class ChatMessage(
     val type: String = "text",
     val mediaUrl: String = "",
     val readAt: Long = 0L,
-    val delivered: Boolean = false
+    val delivered: Boolean = false,
+    val durationMs: Long = 0L
 )
 
 @Composable
@@ -405,14 +409,18 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
                         val other = members.filterIsInstance<String>().firstOrNull { it != uid } ?: return@mapNotNull null
                         val names = doc.get("memberNames") as? Map<*, *>
                         val avatars = doc.get("memberAvatars") as? Map<*, *>
+                        val hiddenFor = doc.get("hiddenFor") as? List<*> ?: emptyList<Any>()
+                        if (hiddenFor.contains(uid)) return@mapNotNull null
+                        val pinnedBy = doc.get("pinnedBy") as? List<*> ?: emptyList<Any>()
                         ChatItem(
                             doc.id, other,
                             names?.get(other) as? String ?: "Пользователь",
                             "", doc.getString("lastMessage") ?: "Начните общение",
                             avatars?.get(other) as? String ?: "",
-                            doc.getLong("updatedAt") ?: 0L
+                            doc.getLong("updatedAt") ?: 0L,
+                            pinnedBy.contains(uid)
                         )
-                    }.sortedByDescending { it.updatedAt }
+                    }.sortedWith(compareByDescending<ChatItem> { it.pinned }.thenByDescending { it.updatedAt })
                     loading = false
                 }
             }
@@ -577,7 +585,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                             doc.getString("type") ?: "text",
                             doc.getString("mediaUrl") ?: "",
                             doc.getLong("readAt") ?: 0L,
-                            doc.getBoolean("delivered") ?: false
+                            doc.getBoolean("delivered") ?: false,
+                            doc.getLong("durationMs") ?: 0L
                         )
                     }.sortedBy { it.createdAt }
                     docs.filter { it.getString("senderId") != currentUid && (it.getLong("readAt") ?: 0L) == 0L }
