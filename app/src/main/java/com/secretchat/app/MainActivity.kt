@@ -655,7 +655,17 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                     val ref = db.collection("chats").document(chat.id)
                     ref.collection("messages").add(hashMapOf(
                         "senderId" to currentUid, "text" to label, "type" to mediaType,
-                        "mediaUrl" to url, "createdAt" to FieldValue.serverTimestamp(),
+                        "mediaUrl" to url,
+                        "durationMs" to if (mediaType == "audio") {
+                            try {
+                                val retriever = MediaMetadataRetriever()
+                                retriever.setDataSource(context, uri)
+                                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                retriever.release()
+                                duration
+                            } catch (_: Exception) { 0L }
+                        } else 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
                         "createdAtLocal" to now, "delivered" to false, "readAt" to 0L
                     )).addOnSuccessListener { doc ->
                         doc.update("delivered", true)
@@ -775,8 +785,17 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                                 }
                             }) {
                                 Icon(if (playingAudioId == message.id) Icons.Default.Stop else Icons.Default.PlayArrow, null, tint = White)
-                                Text(if (playingAudioId == message.id) "Остановить голосовое" else "Голосовое сообщение · Слушать", color = White, fontSize = 14.sp)
+                                Column {
+                                    Text(if (playingAudioId == message.id) "Слушаем голосовое" else "Голосовое сообщение", color = White, fontSize = 13.sp)
+                                    Text(formatVoiceDuration(message.durationMs), color = Muted, fontSize = 10.sp)
+                                }
                             }
+                            "sticker" -> AsyncImage(
+                                model = message.mediaUrl,
+                                contentDescription = "Стикер",
+                                modifier = Modifier.size(132.dp),
+                                contentScale = ContentScale.Fit
+                            )
                             "photo" -> AsyncImage(
                                 model = message.mediaUrl,
                                 contentDescription = "Фотография",
@@ -904,7 +923,7 @@ fun PublicProfileDialog(userId: String, fallbackName: String, fallbackAvatar: St
                 ProfileAvatar(name, avatar, 82)
                 Spacer(Modifier.height(10.dp))
                 Text(name, color = White, fontWeight = FontWeight.Bold, fontSize = 21.sp)
-                Text("@\${username.ifBlank { "username" }}", color = Violet)
+                Text("@${username.ifBlank { "username" }}", color = Violet)
                 Spacer(Modifier.height(12.dp))
                 if (loading) CircularProgressIndicator(color = Violet)
                 else {
@@ -918,6 +937,11 @@ fun PublicProfileDialog(userId: String, fallbackName: String, fallbackAvatar: St
 }
 
 @Composable
+private fun formatVoiceDuration(durationMs: Long): String {
+    val seconds = (durationMs.coerceAtLeast(0L) / 1000L).toInt()
+    return "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
 fun ProfilePage(userName: String, onLogout: () -> Unit) {
     val user = FirebaseAuth.getInstance().currentUser
     val context = LocalContext.current
