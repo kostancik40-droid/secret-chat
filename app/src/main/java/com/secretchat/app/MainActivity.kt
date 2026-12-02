@@ -1089,15 +1089,16 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             }
             OutlinedTextField(
                 value = draft, onValueChange = { draft = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Сообщение...", color = Muted) },
-                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.weight(1f).height(48.dp),
+                placeholder = { Text("Сообщение...", color = Muted, fontSize = 14.sp) },
+                shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = White, unfocusedTextColor = White,
                     focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF303750),
                     cursorColor = Blue
                 ),
-                maxLines = 4
+                singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp)
             )
             Spacer(Modifier.width(8.dp))
             IconButton(
@@ -1106,21 +1107,45 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                     if (text.isNotEmpty()) {
                         val now = System.currentTimeMillis()
                         val chatRef = db.collection("chats").document(chat.id)
-                        val messageData = hashMapOf("senderId" to currentUid, "text" to text, "type" to "text",
-                            "createdAt" to FieldValue.serverTimestamp(), "createdAtLocal" to now, "delivered" to false, "readAt" to 0L,
-                            "replyToId" to (replyTarget?.id ?: ""), "replyToText" to (replyTarget?.text?.take(90) ?: ""))
-                        chatRef.collection("messages").add(messageData)
-                            .addOnSuccessListener { doc ->
-                                doc.update("delivered", true)
-                                chatRef.update("lastMessage", text, "updatedAt", now)
-                            }
-                            .addOnFailureListener {
-                                if (draft.isBlank()) draft = text
-                                error = it.localizedMessage ?: "Не удалось отправить"
-                            }
+                        val messageRef = chatRef.collection("messages").document()
+                        val replyText = replyTarget?.text?.take(90) ?: ""
+                        val optimisticMessage = ChatMessage(
+                            id = messageRef.id,
+                            senderId = currentUid,
+                            text = text,
+                            createdAt = now,
+                            type = "text",
+                            delivered = false,
+                            replyToId = replyTarget?.id ?: "",
+                            replyToText = replyText
+                        )
+
+                        // Сразу показываем сообщение в интерфейсе, не ждём ответа Firestore.
+                        messages = (messages.filterNot { it.id == optimisticMessage.id } + optimisticMessage)
+                            .sortedBy { it.createdAt }
                         draft = ""
                         replyTarget = null
+                        error = ""
                         chatRef.update("typing.$currentUid", false)
+                        messageListState.animateScrollToItem(messages.lastIndex)
+
+                        val messageData = hashMapOf(
+                            "senderId" to currentUid, "text" to text, "type" to "text",
+                            "createdAt" to FieldValue.serverTimestamp(), "createdAtLocal" to now,
+                            "delivered" to false, "readAt" to 0L,
+                            "replyToId" to optimisticMessage.replyToId,
+                            "replyToText" to replyText
+                        )
+                        messageRef.set(messageData)
+                            .addOnSuccessListener {
+                                messageRef.update("delivered", true)
+                                chatRef.update("lastMessage", text, "updatedAt", now)
+                            }
+                            .addOnFailureListener { exception ->
+                                messages = messages.filterNot { it.id == optimisticMessage.id }
+                                if (draft.isBlank()) draft = text
+                                error = exception.localizedMessage ?: "Не удалось отправить сообщение"
+                            }
                     }
                 },
                 modifier = Modifier.size(48.dp).clip(CircleShape).background(Neon)
