@@ -88,8 +88,8 @@ import java.util.Date
 import java.util.Locale
 
 private val Bg = Color(0xFF080A12)
-private val Panel = Color(0xFF111525)
-private val Panel2 = Color(0xFF171D32)
+private val Panel = Color(0xB8171D30)
+private val Panel2 = Color(0xA8242B43)
 private val Blue = Color(0xFF438BFF)
 private val Violet = Color(0xFF9B5CFF)
 private val Muted = Color(0xFF929AB2)
@@ -536,7 +536,7 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
                     var menuOpen by remember(chat.id) { mutableStateOf(false) }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                            .background(Brush.linearGradient(listOf(Color(0xFF1C2542), Color(0xFF151A2D))))
+                            .background(Brush.linearGradient(listOf(Color(0xB8323D60), Color(0xA81B2238))))
                             .combinedClickable(onClick = { onOpenChat(chat) }, onLongClick = { menuOpen = true })
                             .padding(15.dp),
                         verticalAlignment = Alignment.CenterVertically
