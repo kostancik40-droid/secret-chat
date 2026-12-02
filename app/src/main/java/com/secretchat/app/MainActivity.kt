@@ -367,25 +367,47 @@ fun MainShell(
     onOpenChat: (ChatItem) -> Unit,
     onLogout: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().background(Color.Transparent)) {
+    Column(Modifier.fillMaxSize().background(Color.Transparent).statusBarsPadding()) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LogoMark(46)
-            Spacer(Modifier.width(13.dp))
+            LogoMark(42)
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("SECRET CHAT", color = White, fontWeight = FontWeight.Black, fontSize = 20.sp, letterSpacing = 1.4.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF54E3A4)))
-                    Spacer(Modifier.width(6.dp))
-                    Text("ЗАЩИЩЁННОЕ ОБЩЕНИЕ", color = Muted, fontSize = 9.sp, letterSpacing = 1.3.sp)
+                Text("SECRET CHAT", color = White, fontWeight = FontWeight.Black, fontSize = 19.sp, letterSpacing = 1.1.sp)
+                Text(if (page == "profile") "ТВОЙ ПРОФИЛЬ" else "ТВОЁ ЛИЧНОЕ ПРОСТРАНСТВО",
+                    color = Muted, fontSize = 9.sp, letterSpacing = 1.4.sp)
+            }
+            Surface(
+                onClick = { onPage("profile") },
+                shape = CircleShape,
+                color = Color.White.copy(alpha = 0.08f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+            ) {
+                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Person, contentDescription = "Профиль", tint = if (page == "profile") Violet else White)
                 }
             }
-            IconButton(onClick = onLogout, modifier = Modifier.clip(CircleShape).background(Panel2)) {
-                Icon(Icons.Default.Logout, contentDescription = "Выйти", tint = Muted)
+        }
+
+        Surface(
+            onClick = { if (page != "search") onPage("search") },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(52.dp),
+            shape = RoundedCornerShape(19.dp),
+            color = Color.White.copy(alpha = 0.075f),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.13f))
+        ) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Search, null, tint = Violet, modifier = Modifier.size(21.dp))
+                Spacer(Modifier.width(11.dp))
+                Text(if (page == "search") "Поиск пользователей" else "Найти человека по username…",
+                    color = Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Icon(Icons.Default.Tune, null, tint = Muted, modifier = Modifier.size(18.dp))
             }
         }
+        Spacer(Modifier.height(15.dp))
+
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (page) {
                 "chats" -> ChatsPage(onOpenChat)
@@ -393,33 +415,40 @@ fun MainShell(
                 "profile" -> ProfilePage(userName, onLogout)
             }
         }
-        NavigationBar(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp).clip(RoundedCornerShape(24.dp)),
-            containerColor = Color(0xFF171D32),
-            tonalElevation = 0.dp
+
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(25.dp))
+                .background(Color(0xCC171B2C))
+                .then(Modifier.padding(6.dp)),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            NavigationBarItem(
-                selected = page == "chats", onClick = { onPage("chats") },
-                icon = { Icon(Icons.Default.Forum, null) }, label = { Text("Чаты") },
-                colors = NavigationBarItemDefaults.colors(selectedIconColor = White, selectedTextColor = White,
-                    indicatorColor = Color(0xFF5742A0), unselectedIconColor = Muted, unselectedTextColor = Muted)
+            val destinations = listOf(
+                Triple("chats", "Чаты", Icons.Default.Forum),
+                Triple("profile", "Профиль", Icons.Default.Person)
             )
-            NavigationBarItem(
-                selected = page == "search", onClick = { onPage("search") },
-                icon = { Icon(Icons.Default.Search, null) }, label = { Text("Поиск") },
-                colors = NavigationBarItemDefaults.colors(selectedIconColor = White, selectedTextColor = White,
-                    indicatorColor = Color(0xFF5742A0), unselectedIconColor = Muted, unselectedTextColor = Muted)
-            )
-            NavigationBarItem(
-                selected = page == "profile", onClick = { onPage("profile") },
-                icon = { Icon(Icons.Default.Person, null) }, label = { Text("Профиль") },
-                colors = NavigationBarItemDefaults.colors(selectedIconColor = White, selectedTextColor = White,
-                    indicatorColor = Color(0xFF5742A0), unselectedIconColor = Muted, unselectedTextColor = Muted)
-            )
+            destinations.forEach { (destination, label, icon) ->
+                val selected = page == destination
+                Surface(
+                    onClick = { onPage(destination) },
+                    modifier = Modifier.weight(1f).height(49.dp),
+                    shape = RoundedCornerShape(19.dp),
+                    color = if (selected) Color(0xFF5742A0).copy(alpha = 0.72f) else Color.Transparent,
+                    border = if (selected) androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)) else null
+                ) {
+                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(icon, null, tint = if (selected) White else Muted, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(label, color = if (selected) White else Muted, fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
+            }
         }
+        Spacer(Modifier.navigationBarsPadding())
     }
 }
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
@@ -486,28 +515,18 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(
-            Brush.linearGradient(listOf(Color(0xFF394E9B), Color(0xFF713DA5), Color(0xFF272E5C)))
-        ).padding(20.dp)) {
-            Column {
-                Text("ТВОЁ ПРОСТРАНСТВО", color = Color(0xFFD8D5FF), fontSize = 9.sp, letterSpacing = 2.sp)
-                Spacer(Modifier.height(8.dp))
-                Text("Твои диалоги", color = White, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
-                Text("Общайся. Делись моментами. Будь на связи.", color = Color(0xFFE0DFFF), fontSize = 12.sp)
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Lock, null, tint = White, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("ТВОИ ЛИЧНЫЕ РАЗГОВОРЫ", color = White, fontSize = 9.sp, letterSpacing = 1.sp)
-                }
+        Row(Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("ТВОИ ДИАЛОГИ", color = Violet, fontSize = 9.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                Text("Сообщения", color = White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+            }
+            Surface(color = Color.White.copy(alpha = 0.07f), shape = RoundedCornerShape(14.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))) {
+                Text("${chats.size}", color = White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp))
             }
         }
-        Spacer(Modifier.height(20.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Сообщения", color = White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("${chats.size} диалогов", color = Violet, fontSize = 11.sp)
-        }
-        Spacer(Modifier.height(10.dp))
         when {
             loading -> CircularProgressIndicator(color = Violet, modifier = Modifier.align(Alignment.CenterHorizontally))
             error.isNotBlank() -> Text(error, color = Color(0xFFFF718D))
@@ -591,17 +610,11 @@ fun SearchPage(onOpenChat: (ChatItem) -> Unit) {
     val uid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
 
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(
-            Brush.linearGradient(listOf(Color(0xFF294C91), Color(0xFF593D91), Color(0xFF292C59)))
-        ).padding(20.dp)) {
-            Column {
-                Text("ТВОЙ КРУГ ОБЩЕНИЯ", color = Color(0xFFD8D5FF), fontSize = 9.sp, letterSpacing = 2.sp)
-                Spacer(Modifier.height(7.dp))
-                Text("Найти людей", color = White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-                Text("Открой новый диалог — просто найди человека по username.", color = Color(0xFFE0DFFF), fontSize = 12.sp)
-            }
-        }
-        Spacer(Modifier.height(18.dp))
+        Text("ПОИСК ЛЮДЕЙ", color = Violet, fontSize = 9.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(5.dp))
+        Text("Найти человека", color = White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("Введи username и начни новый диалог", color = Muted, fontSize = 12.sp)
+        Spacer(Modifier.height(16.dp))
         NeonField(query, { query = it }, "@username", Icons.Default.Search)
         Spacer(Modifier.height(10.dp))
         GradientButton(if (loading) "Ищем..." else "НАЙТИ") {
