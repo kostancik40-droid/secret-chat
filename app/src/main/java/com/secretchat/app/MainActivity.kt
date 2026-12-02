@@ -814,7 +814,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(chat.name, color = White, fontWeight = FontWeight.SemiBold)
-                    Text(when { peerTyping -> "Печатает…"; peerOnline -> "В сети"; else -> "Открыть профиль" },
+                    Text(when { peerTyping -> "Печатает…"; peerOnline -> "В сети"; else -> "Не в сети" },
                         color = if (peerTyping) Color(0xFF69E6B1) else Violet, fontSize = 11.sp)
                 }
             }
