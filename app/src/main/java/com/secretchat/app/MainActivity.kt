@@ -942,7 +942,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                                 else Brush.linearGradient(listOf(Color(0xA82A3A61), Color(0xA84C3D78)))
                             )
                             .combinedClickable(onClick = {}, onLongClick = { selectedMessage = message })
-                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
                     ) {
                         if (message.replyToText.isNotBlank()) Text("↪ ${message.replyToText}", color = Color(0xFFC6B7FF), fontSize = 11.sp,
                             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp))
@@ -1144,7 +1144,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             }
             OutlinedTextField(
                 value = draft, onValueChange = { draft = it },
-                modifier = Modifier.weight(1f).height(44.dp),
+                modifier = Modifier.weight(1f).height(56.dp),
                 placeholder = { Text("Сообщение...", color = Muted, fontSize = 14.sp) },
                 shape = RoundedCornerShape(18.dp),
                 colors = OutlinedTextFieldDefaults.colors(
