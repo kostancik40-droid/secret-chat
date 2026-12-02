@@ -987,7 +987,6 @@ fun PublicProfileDialog(userId: String, fallbackName: String, fallbackAvatar: St
     )
 }
 
-@Composable
 private fun formatVoiceDuration(durationMs: Long): String {
     val seconds = (durationMs.coerceAtLeast(0L) / 1000L).toInt()
     return "%d:%02d".format(seconds / 60, seconds % 60)
@@ -1017,6 +1016,7 @@ fun StickerPicker(onSelect: (String) -> Unit, onClose: () -> Unit) {
     }
 }
 
+@Composable
 fun ProfilePage(userName: String, onLogout: () -> Unit) {
     val user = FirebaseAuth.getInstance().currentUser
     val context = LocalContext.current
