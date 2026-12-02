@@ -87,9 +87,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val Bg = Color(0xFF080A12)
-private val Panel = Color(0xB8171D30)
-private val Panel2 = Color(0xA8242B43)
+private val Bg = Color(0xFF030611)
+private val Panel = Color(0x8F18213D)
+private val Panel2 = Color(0x752B315B)
 private val Blue = Color(0xFF438BFF)
 private val Violet = Color(0xFF9B5CFF)
 private val Muted = Color(0xFF929AB2)
@@ -190,7 +190,7 @@ fun SecretChatApp(firebaseReady: Boolean) {
             onSurface = White
         )
     ) {
-        Box(Modifier.fillMaxSize().background(Color(0xFF070914))) {
+        Box(Modifier.fillMaxSize().background(Color(0xFF030611))) {
             AnimatedAmbientBackground(Modifier.matchParentSize())
             if (!firebaseReady) {
                 SetupRequiredScreen()
@@ -227,48 +227,72 @@ fun SecretChatApp(firebaseReady: Boolean) {
 
 @Composable
 fun AnimatedAmbientBackground(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "ambient-background")
+    val transition = rememberInfiniteTransition(label = "cosmic-storm")
     val drift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 11000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ambient-drift"
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(18000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "nebula-drift"
     )
-    val breathe by transition.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ambient-breathe"
+    val pulse by transition.animateFloat(
+        initialValue = 0.18f, targetValue = 0.82f,
+        animationSpec = infiniteRepeatable(tween(1900, easing = LinearEasing), RepeatMode.Reverse),
+        label = "lightning-pulse"
+    )
+    val shimmer by transition.animateFloat(
+        initialValue = 0.72f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing), RepeatMode.Reverse),
+        label = "nebula-shimmer"
     )
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val firstCenter = Offset(w * (0.12f + drift * 0.18f), h * 0.18f)
-        val secondCenter = Offset(w * (0.88f - drift * 0.16f), h * (0.68f + drift * 0.08f))
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x553F72FF).copy(alpha = breathe), Color.Transparent),
-                center = firstCenter,
-                radius = size.minDimension * 0.58f
-            ),
-            radius = size.minDimension * 0.58f,
-            center = firstCenter
+        drawRect(brush = Brush.verticalGradient(listOf(Color(0xFF030611), Color(0xFF080B20), Color(0xFF100B29), Color(0xFF030611))))
+        fun nebula(x: Float, y: Float, radius: Float, colors: List<Color>) {
+            val center = Offset(w * x, h * y)
+            drawCircle(Brush.radialGradient(colors, center, radius), radius, center)
+        }
+        // Огромные мягкие облака космической туманности
+        nebula(0.10f + drift * 0.08f, 0.18f, size.minDimension * 0.78f,
+            listOf(Color(0xAA315CEB).copy(alpha = 0.30f * shimmer), Color(0x553C35B8), Color.Transparent))
+        nebula(0.92f - drift * 0.10f, 0.40f, size.minDimension * 0.92f,
+            listOf(Color(0x995E35D9).copy(alpha = 0.34f * shimmer), Color(0x55452A9A), Color.Transparent))
+        nebula(0.44f, 0.88f - drift * 0.06f, size.minDimension * 0.78f,
+            listOf(Color(0x885B38D5).copy(alpha = 0.24f), Color(0x443C58C8), Color.Transparent))
+        // Слои облачных завихрений
+        for (i in 0..7) {
+            val x = ((i * 0.173f + drift * 0.12f) % 1.15f) - 0.06f
+            val y = 0.12f + (i % 4) * 0.235f
+            val radius = size.minDimension * (0.20f + (i % 3) * 0.055f)
+            val tint = if (i % 2 == 0) Color(0xFF527BFF) else Color(0xFF9A55F5)
+            drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = 0.095f * shimmer), tint.copy(alpha = 0.025f), Color.Transparent),
+                Offset(w * x, h * y), radius), radius, Offset(w * x, h * y))
+        }
+        // Звёздная пыль
+        val stars = listOf(
+            0.06f to 0.08f, 0.19f to 0.15f, 0.32f to 0.06f, 0.48f to 0.19f,
+            0.66f to 0.09f, 0.82f to 0.16f, 0.94f to 0.07f, 0.12f to 0.39f,
+            0.29f to 0.32f, 0.73f to 0.34f, 0.89f to 0.48f, 0.05f to 0.64f,
+            0.24f to 0.76f, 0.53f to 0.61f, 0.79f to 0.72f, 0.96f to 0.84f,
+            0.14f to 0.92f, 0.39f to 0.96f, 0.61f to 0.88f, 0.88f to 0.96f
         )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x449D4DFF).copy(alpha = breathe), Color.Transparent),
-                center = secondCenter,
-                radius = size.minDimension * 0.62f
-            ),
-            radius = size.minDimension * 0.62f,
-            center = secondCenter
+        stars.forEachIndexed { index, p ->
+            val alpha = 0.28f + ((index % 4) * 0.16f) * shimmer
+            drawCircle(Color(0xFFDCE7FF).copy(alpha = alpha), if (index % 5 == 0) 2.2f else 1.15f,
+                Offset(w * p.first, h * p.second))
+        }
+        // Далёкие вспышки молний в облаках
+        val flash = pulse * pulse
+        val bolt = listOf(
+            Offset(w * 0.77f, h * 0.19f), Offset(w * 0.72f, h * 0.25f),
+            Offset(w * 0.76f, h * 0.29f), Offset(w * 0.68f, h * 0.37f),
+            Offset(w * 0.72f, h * 0.40f), Offset(w * 0.64f, h * 0.49f)
         )
+        for (i in 0 until bolt.lastIndex) {
+            drawLine(Color(0xFF8FCBFF).copy(alpha = flash * 0.42f), bolt[i], bolt[i + 1], strokeWidth = 2.2f)
+            drawLine(Color.White.copy(alpha = flash * 0.72f), bolt[i], bolt[i + 1], strokeWidth = 0.7f)
+        }
+        drawCircle(Brush.radialGradient(listOf(Color(0x6683AFFF).copy(alpha = flash), Color.Transparent),
+            bolt[2], size.minDimension * 0.24f), size.minDimension * 0.24f, bolt[2])
     }
 }
 
@@ -419,7 +443,7 @@ fun MainShell(
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)
                 .clip(RoundedCornerShape(25.dp))
-                .background(Color(0xCC171B2C))
+                .background(Color(0x9910182F))
                 .then(Modifier.padding(6.dp)),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -536,7 +560,7 @@ fun ChatsPage(onOpenChat: (ChatItem) -> Unit) {
                     var menuOpen by remember(chat.id) { mutableStateOf(false) }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                            .background(Brush.linearGradient(listOf(Color(0xB8323D60), Color(0xA81B2238))))
+                            .background(Brush.linearGradient(listOf(Color(0xA82D3D70), Color(0x7F39265F), Color(0x88202B4D))))
                             .combinedClickable(onClick = { onOpenChat(chat) }, onLongClick = { menuOpen = true })
                             .padding(15.dp),
                         verticalAlignment = Alignment.CenterVertically
