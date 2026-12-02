@@ -899,39 +899,50 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             } catch (e: Exception) { error = e.localizedMessage ?: "Не удалось начать запись" }
         } else error = "Разреши доступ к микрофону для записи голосовых"
     }
-    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF151B35), Bg, Color(0xFF090B16))))) {
-        Row(Modifier.fillMaxWidth().background(Brush.horizontalGradient(headerColors)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = White) }
+    Column(Modifier.fillMaxSize().background(Color.Transparent)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .background(Brush.horizontalGradient(headerColors.map { it.copy(alpha = 0.72f) }))
+                .padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.ArrowBack, null, tint = White, modifier = Modifier.size(21.dp)) }
             Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { showPeerProfile = true }.padding(vertical = 3.dp),
+                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { showPeerProfile = true }.padding(vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ProfileAvatar(chat.name, chat.avatarUrl, 38)
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text(chat.name, color = White, fontWeight = FontWeight.SemiBold)
+                ProfileAvatar(chat.name, chat.avatarUrl, 34)
+                Spacer(Modifier.width(9.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    Text(chat.name, color = White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(when { peerTyping -> "Печатает…"; peerOnline -> "В сети"; else -> "Не в сети" },
-                        color = if (peerTyping) Color(0xFF69E6B1) else Violet, fontSize = 11.sp)
+                        color = if (peerTyping) Color(0xFF69E6B1) else Color(0xFFB7B7FF), fontSize = 10.sp)
                 }
             }
-            IconButton(onClick = { showThemePicker = true }) { Icon(Icons.Default.Palette, "Оформление чата", tint = White) }
+            IconButton(onClick = { showThemePicker = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Palette, "Оформление чата", tint = Color(0xFFE0D7FF), modifier = Modifier.size(20.dp)) }
         }
-        if (error.isNotBlank()) Text(error, color = Color.Red, modifier = Modifier.padding(10.dp))
         LazyColumn(
             state = messageListState,
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 9.dp),
             reverseLayout = false,
-            contentPadding = PaddingValues(vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(horizontal = 1.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             items(messages, key = { it.id }) { message ->
                 val mine = message.senderId == currentUid
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                     Column(
-                        Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(17.dp))
-                            .background(if (mine) myBubbleColor else Panel2)
+                        Modifier.widthIn(max = 310.dp).clip(RoundedCornerShape(
+                            topStart = 17.dp, topEnd = 17.dp,
+                            bottomEnd = if (mine) 5.dp else 17.dp,
+                            bottomStart = if (mine) 17.dp else 5.dp
+                        ))
+                            .background(
+                                if (mine) Brush.linearGradient(listOf(Color(0xC34D78D8), Color(0xB65D4FC4)))
+                                else Brush.linearGradient(listOf(Color(0xA82A3A61), Color(0xA84C3D78)))
+                            )
                             .combinedClickable(onClick = {}, onLongClick = { selectedMessage = message })
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .padding(horizontal = 11.dp, vertical = 7.dp)
                     ) {
                         if (message.replyToText.isNotBlank()) Text("↪ ${message.replyToText}", color = Color(0xFFC6B7FF), fontSize = 11.sp,
                             maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp))
@@ -1040,7 +1051,7 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
             }
         }
         if (error.isNotBlank()) Text(error, color = if (error.contains("Отправляем") || error.contains("запись")) Violet else Color(0xFFFF8297), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
-        if (replyTarget != null) Row(Modifier.fillMaxWidth().background(Panel2).padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (replyTarget != null) Row(Modifier.fillMaxWidth().background(Color(0xAA252B50)).padding(horizontal = 11.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("ОТВЕТ НА СООБЩЕНИЕ", color = Violet, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Text(replyTarget?.text?.ifBlank { "Медиафайл" } ?: "", color = White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1088,12 +1099,17 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                 onAdd = { stickerPhotoPicker.launch("image/*") }
             )
         }
-        Row(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { showStickers = !showStickers }, enabled = !uploadingMedia && !recording) {
-                Icon(Icons.Default.EmojiEmotions, "Стикеры", tint = if (showStickers) Blue else Violet)
+        Row(
+            Modifier.fillMaxWidth()
+                .background(Brush.horizontalGradient(listOf(Color(0xC51A2341), Color(0xC52D2450), Color(0xC51A2341))))
+                .padding(horizontal = 5.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { showStickers = !showStickers }, enabled = !uploadingMedia && !recording, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.EmojiEmotions, "Стикеры", tint = if (showStickers) Color(0xFF91C9FF) else Color(0xFFC5A8FF), modifier = Modifier.size(20.dp))
             }
-            IconButton(onClick = { photoPicker.launch("image/*") }, enabled = !uploadingMedia && !recording) {
-                Icon(Icons.Default.AttachFile, "Прикрепить фотографию", tint = Violet)
+            IconButton(onClick = { photoPicker.launch("image/*") }, enabled = !uploadingMedia && !recording, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.AttachFile, "Прикрепить фотографию", tint = Color(0xFFC5A8FF), modifier = Modifier.size(19.dp))
             }
             IconButton(onClick = {
                 if (!uploadingMedia && !recording) {
@@ -1104,8 +1120,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                     try { videoRecordLauncher.launch(intent) }
                     catch (_: Exception) { error = "Не удалось открыть камеру" }
                 }
-            }, enabled = !uploadingMedia && !recording) {
-                Icon(Icons.Default.Videocam, "Записать видеокружок", tint = Violet)
+            }, enabled = !uploadingMedia && !recording, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.Videocam, "Записать видеокружок", tint = Color(0xFFC5A8FF), modifier = Modifier.size(19.dp))
             }
             IconButton(onClick = {
                 if (recording) {
@@ -1123,18 +1139,19 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                 } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     recordPermission.launch(Manifest.permission.RECORD_AUDIO)
                 } else recordPermission.launch(Manifest.permission.RECORD_AUDIO)
-            }, enabled = !uploadingMedia) {
-                Icon(if (recording) Icons.Default.Stop else Icons.Default.Mic, if (recording) "Остановить запись" else "Записать голосовое", tint = if (recording) Color(0xFFFF637D) else Violet)
+            }, enabled = !uploadingMedia, modifier = Modifier.size(36.dp)) {
+                Icon(if (recording) Icons.Default.Stop else Icons.Default.Mic, if (recording) "Остановить запись" else "Записать голосовое", tint = if (recording) Color(0xFFFF637D) else Color(0xFFC5A8FF), modifier = Modifier.size(19.dp))
             }
             OutlinedTextField(
                 value = draft, onValueChange = { draft = it },
-                modifier = Modifier.weight(1f).height(48.dp),
+                modifier = Modifier.weight(1f).height(44.dp),
                 placeholder = { Text("Сообщение...", color = Muted, fontSize = 14.sp) },
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = White, unfocusedTextColor = White,
-                    focusedBorderColor = Violet, unfocusedBorderColor = Color(0xFF303750),
-                    cursorColor = Blue
+                    focusedBorderColor = Color(0xFF9C8BFF), unfocusedBorderColor = Color(0x667F91C9),
+                    focusedContainerColor = Color(0x442E3A66), unfocusedContainerColor = Color(0x332D365B),
+                    cursorColor = Color(0xFF9EDBFF)
                 ),
                 singleLine = true,
                 textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp)
@@ -1185,8 +1202,8 @@ fun ConversationScreen(chat: ChatItem, onBack: () -> Unit, currentUid: String) {
                             }
                     }
                 },
-                modifier = Modifier.size(48.dp).clip(CircleShape).background(Neon)
-            ) { Icon(Icons.Default.Send, null, tint = White) }
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF62B8FF), Color(0xFF9165F5))))
+            ) { Icon(Icons.Default.Send, null, tint = White, modifier = Modifier.size(19.dp)) }
         }
     }
     if (showPeerProfile) PublicProfileDialog(chat.otherUid, chat.name, chat.avatarUrl) { showPeerProfile = false }
